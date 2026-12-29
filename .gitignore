@@ -1,0 +1,14 @@
+# Build outputs and local caches
+.build/
+.swiftpm/
+.swiftpm-cache/
+dist/
+
+# macOS metadata
+.DS_Store
+
+# Private research / vendor-derived evidence (not part of the public repo)
+reference/
+
+# Local screenshots
+docs/ui-preview.png

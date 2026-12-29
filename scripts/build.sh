@@ -1,0 +1,65 @@
+#!/bin/bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+export TMPDIR="$ROOT/.build/tmp/"
+export CLANG_MODULE_CACHE_PATH="$ROOT/.build/module-cache"
+export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/module-cache"
+mkdir -p "$TMPDIR" "$CLANG_MODULE_CACHE_PATH" "$ROOT/.swiftpm-cache" "$ROOT/dist"
+
+SWIFT_FLAGS=(
+    --arch arm64
+    --disable-sandbox
+    --cache-path "$ROOT/.swiftpm-cache"
+    -Xswiftc -file-prefix-map -Xswiftc "$ROOT/Sources=Sources"
+)
+swift build -c release "${SWIFT_FLAGS[@]}"
+BIN_DIR="$(swift build -c release --show-bin-path "${SWIFT_FLAGS[@]}")"
+
+APP="$ROOT/dist/iNode Portal.app"
+OWNED_STAGE_DIR=""
+if [ -n "${INODE_STAGE_DIR:-}" ]; then
+    STAGE_DIR="$INODE_STAGE_DIR"
+else
+    OWNED_STAGE_DIR="$(mktemp -d /tmp/inode-portal-build.XXXXXX)"
+    STAGE_DIR="$OWNED_STAGE_DIR"
+    trap 'rm -rf "$OWNED_STAGE_DIR"' EXIT
+fi
+STAGING="$STAGE_DIR/iNode Portal.app"
+rm -rf "$STAGING"
+mkdir -p "$STAGING/Contents/MacOS" "$STAGING/Contents/Resources"
+cp "$BIN_DIR/InodePortalApp" "$STAGING/Contents/MacOS/InodePortalApp"
+strip -x "$STAGING/Contents/MacOS/InodePortalApp"
+cp "$ROOT/Info.plist" "$STAGING/Contents/Info.plist"
+
+ICONSET="$ROOT/.build/AppIcon.iconset"
+swift "$ROOT/scripts/make_icon.swift" "$ICONSET" >/dev/null
+iconutil -c icns "$ICONSET" -o "$STAGING/Contents/Resources/AppIcon.icns"
+
+xattr -cr "$STAGING" 2>/dev/null || true
+xattr -d com.apple.FinderInfo "$STAGING" 2>/dev/null || true
+# An ad-hoc signature's default designated requirement is its CDHash, which
+# changes on every rebuild and makes macOS treat each build as a new app for
+# Keychain ACLs ("Always Allow" forgets it). Anchor the local signature to the
+# stable bundle identifier instead so the saved-password item keeps its ACL.
+REQUIREMENT='=designated => identifier "dev.inodeportal.app"'
+codesign --force --options runtime --sign - --identifier dev.inodeportal.app --requirements "$REQUIREMENT" "$STAGING/Contents/MacOS/InodePortalApp" >/dev/null
+codesign --force --options runtime --sign - --identifier dev.inodeportal.app --requirements "$REQUIREMENT" "$STAGING" >/dev/null
+codesign --verify --deep --strict --verbose=2 "$STAGING" 2>&1 | tail -2
+
+# Publish the already-signed bundle. Signing in a temporary directory avoids
+# macOS attaching FinderInfo/file-provider metadata while the app is running
+# from dist/.
+rm -rf "$APP"
+ditto "$STAGING" "$APP"
+# The workspace may be synced by macOS file providers, which can re-attach
+# FinderInfo/file-provider xattrs to the published bundle after the signed
+# staging copy is moved. Those xattrs make codesign reject the bundle; strip
+# them from the published copy as well (the signature itself stays intact).
+xattr -cr "$APP" 2>/dev/null || true
+xattr -d com.apple.FinderInfo "$APP" 2>/dev/null || true
+codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tail -2
+
+echo "Built: $APP"
+file "$APP/Contents/MacOS/InodePortalApp"

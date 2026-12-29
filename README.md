@@ -1,0 +1,55 @@
+# iNode Portal for Apple Silicon
+
+An independent, native **arm64** macOS client for the H3C iNode **Portal v2** protocol (compatible with iNode `7.30-E0660`), built in Swift using Apple system frameworks only.
+
+> Not affiliated with or endorsed by H3C, HPE, or Unis. iNode is a trademark of its respective owner.
+
+## Features
+
+- **Native Apple Silicon (`arm64`)** — no Rosetta and no third-party runtime dependencies.
+- **Portal v2 authentication & keepalive** — UDP/50200 domain discovery, login, heartbeat monitoring, sleep/wake recovery, and optional automatic reconnect.
+- **macOS Keychain vault** — stores remembered credentials in a single encrypted Keychain item, with optional one-time read-only import from an existing stock iNodeClient installation.
+- **Auto Routes & Route Table** — location-based static IPv4 route rules gated by Touch ID / device authentication (with JSON import/export) plus a read-only kernel route viewer.
+- **Stock client cleanup** — optional tool to remove legacy `/Applications/iNodeClient` components without running vendor uninstall scripts.
+- **Bilingual UI** — English and Simplified Chinese, with native Launch at Login (`SMAppService`).
+
+## Requirements
+
+- **Running:** Apple Silicon Mac running macOS 13 or later.
+- **Building from source:** Xcode Command Line Tools (`swift` 5.9+ and `iconutil`; Xcode 26 / Swift 6.2+ enables macOS 26 Liquid Glass styling, while older toolchains automatically build the standard macOS UI).
+
+## Build & Install
+
+```sh
+git clone https://github.com/moonsign/inode-portal.git
+cd inode-portal
+
+# Build and package dist/iNode Portal.app, a transferable .zip, and the CLI probe
+./scripts/package.sh
+```
+
+To install the app:
+
+1. Copy `dist/iNode Portal.app` (or unzip `dist/iNode-Portal-0.1.0-arm64.zip`) into `/Applications`.
+2. Because the app is ad-hoc signed and not notarized, open it once via **Right-click → Open**, or clear quarantine if downloaded:
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/iNode Portal.app"
+   ```
+
+### Other commands
+
+```sh
+./scripts/build.sh                                          # Build dist/iNode Portal.app only
+swift test                                                  # Run unit tests
+./dist/inode-portal-probe-arm64 domains <portal-server>     # Read-only CLI domain query
+```
+
+## Notes & Limitations
+
+- **Scope:** Implements H3C Portal v2 authentication only. SSL VPN, 802.1X, EAD/posture checks, and SMS/captcha challenges are not supported.
+- **Protocol security:** H3C Portal v2 uses unkeyed MD5 packet digests and fixed-key TEA password obfuscation rather than modern transport encryption. Use it only on your organization's access network.
+- **Keychain across rebuilds:** Local builds are ad-hoc signed with a stable bundle identifier requirement (`dev.inodeportal.app`) so granting **Always Allow** in Keychain Access persists across rebuilds.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
