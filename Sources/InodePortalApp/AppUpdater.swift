@@ -55,11 +55,18 @@ final class AppUpdateStore: NSObject, ObservableObject {
     /// (or after a short bounded timeout).
     var prepareForRelaunch: ((@escaping () -> Void) -> Void)?
 
+    /// Called exclusively right after the update helper launches and right
+    /// before `NSApp.terminate(nil)` so quit confirmation is only bypassed for
+    /// an active update relaunch.
+    var onWillTerminateForUpdate: (() -> Void)?
+
     /// Optional Activity log hook.
     var onLog: ((LocalizedMessage) -> Void)?
 
     private let defaults = UserDefaults.standard
     private let workQueue = DispatchQueue(label: "dev.inodeportal.app.updater", qos: .utility)
+    private let redirectValidator = UpdateRedirectValidator()
+    private let urlSession: URLSession
     private var backgroundTimer: Timer?
     private var launchWorkItem: DispatchWorkItem?
     private var started = false
@@ -88,6 +95,7 @@ final class AppUpdateStore: NSObject, ObservableObject {
         self.autoInstallWhenIdle = defaults.bool(forKey: PreferenceKey.autoInstallWhenIdle)
         let ts = defaults.double(forKey: PreferenceKey.lastCheckTimestamp)
         self.lastCheckedAt = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+        self.urlSession = URLSession(configuration: .ephemeral, delegate: redirectValidator, delegateQueue: nil)
         super.init()
     }
 
@@ -96,6 +104,7 @@ final class AppUpdateStore: NSObject, ObservableObject {
         backgroundTimer?.invalidate()
         downloadObservation?.invalidate()
         activeTask?.cancel()
+        urlSession.invalidateAndCancel()
     }
 
     var availableRelease: GitHubReleaseInfo? {
@@ -174,7 +183,7 @@ final class AppUpdateStore: NSObject, ObservableObject {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
 
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        let task = urlSession.dataTask(with: request) { [weak self] data, response, error in
             guard let self else { return }
             let now = Date()
             if let error {
@@ -192,6 +201,14 @@ final class AppUpdateStore: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.activeTask = nil
                     self.state = userInitiated ? .failed(LocalizedMessage(key: "update.error.invalid_response")) : .idle
+                }
+                return
+            }
+            guard let finalURL = http.url, ReleaseMetadataParser.isAllowedAPIURL(finalURL) else {
+                let raw = http.url?.absoluteString ?? Self.latestReleaseEndpoint.absoluteString
+                DispatchQueue.main.async {
+                    self.activeTask = nil
+                    self.state = userInitiated ? .failed(LocalizedMessage(key: "error.update.untrusted_url", .string(raw))) : .idle
                 }
                 return
             }
@@ -272,14 +289,22 @@ final class AppUpdateStore: NSObject, ObservableObject {
         onLog?(LocalizedMessage(key: "update.log.downloading", .string(release.tagName)))
 
         let sumsRequest = URLRequest(url: release.checksumsDownloadURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        let sumsTask = URLSession.shared.dataTask(with: sumsRequest) { [weak self] sumsData, sumsResponse, sumsError in
+        let sumsTask = urlSession.dataTask(with: sumsRequest) { [weak self] sumsData, sumsResponse, sumsError in
             guard let self else { return }
             if let sumsError {
                 self.failUpdate(LocalizedMessage(key: "update.error.download_failed", .string(sumsError.localizedDescription)), userInitiated: userInitiated)
                 return
             }
-            guard let http = sumsResponse as? HTTPURLResponse,
-                  http.statusCode == 200,
+            guard let http = sumsResponse as? HTTPURLResponse else {
+                self.failUpdate(LocalizedMessage(key: "update.error.checksums_download_failed"), userInitiated: userInitiated)
+                return
+            }
+            guard let finalURL = http.url, ReleaseMetadataParser.isAllowedDownloadURL(finalURL) else {
+                let raw = http.url?.absoluteString ?? release.checksumsDownloadURL.absoluteString
+                self.failUpdate(LocalizedMessage(key: "error.update.untrusted_url", .string(raw)), userInitiated: userInitiated)
+                return
+            }
+            guard http.statusCode == 200,
                   let sumsData,
                   let sumsText = String(data: sumsData, encoding: .utf8) else {
                 self.failUpdate(LocalizedMessage(key: "update.error.checksums_download_failed"), userInitiated: userInitiated)
@@ -294,7 +319,7 @@ final class AppUpdateStore: NSObject, ObservableObject {
 
     private func downloadZip(for release: GitHubReleaseInfo, checksumsText: String, userInitiated: Bool) {
         let zipRequest = URLRequest(url: release.zipDownloadURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
-        let downloadTask = URLSession.shared.downloadTask(with: zipRequest) { [weak self] tempURL, response, error in
+        let downloadTask = urlSession.downloadTask(with: zipRequest) { [weak self] tempURL, response, error in
             guard let self else { return }
             DispatchQueue.main.async {
                 self.downloadObservation?.invalidate()
@@ -305,8 +330,16 @@ final class AppUpdateStore: NSObject, ObservableObject {
                 self.failUpdate(LocalizedMessage(key: "update.error.download_failed", .string(error.localizedDescription)), userInitiated: userInitiated)
                 return
             }
-            guard let http = response as? HTTPURLResponse,
-                  http.statusCode == 200,
+            guard let http = response as? HTTPURLResponse else {
+                self.failUpdate(LocalizedMessage(key: "update.error.zip_download_failed"), userInitiated: userInitiated)
+                return
+            }
+            guard let finalURL = http.url, ReleaseMetadataParser.isAllowedDownloadURL(finalURL) else {
+                let raw = http.url?.absoluteString ?? release.zipDownloadURL.absoluteString
+                self.failUpdate(LocalizedMessage(key: "error.update.untrusted_url", .string(raw)), userInitiated: userInitiated)
+                return
+            }
+            guard http.statusCode == 200,
                   let tempURL else {
                 self.failUpdate(LocalizedMessage(key: "update.error.zip_download_failed"), userInitiated: userInitiated)
                 return
@@ -485,21 +518,26 @@ final class AppUpdateStore: NSObject, ObservableObject {
                 sleep 0.1
             done
 
+            if kill -0 "$PID" 2>/dev/null; then
+                rm -rf "$STAGE_DIR" 2>/dev/null || true
+                exit 1
+            fi
+
             if ! mv "$TARGET_APP" "$BACKUP_APP"; then
-                rm -rf "$STAGE_DIR"
+                rm -rf "$STAGE_DIR" 2>/dev/null || true
                 exit 1
             fi
 
             if ! mv "$STAGED_APP" "$TARGET_APP"; then
-                mv "$BACKUP_APP" "$TARGET_APP" || true
-                rm -rf "$STAGE_DIR"
+                mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
+                rm -rf "$STAGE_DIR" 2>/dev/null || true
                 exit 1
             fi
 
-            rm -rf "$BACKUP_APP"
+            rm -rf "$BACKUP_APP" 2>/dev/null || true
             /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
-            rm -rf "$STAGE_DIR"
-            /usr/bin/open -n "$TARGET_APP"
+            rm -rf "$STAGE_DIR" 2>/dev/null || true
+            /usr/bin/open "$TARGET_APP"
             """
             try scriptBody.write(to: helperScript, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helperScript.path)
@@ -522,6 +560,7 @@ final class AppUpdateStore: NSObject, ObservableObject {
                     process.standardError = FileHandle.nullDevice
                     do {
                         try process.run()
+                        self.onWillTerminateForUpdate?()
                         NSApp.terminate(nil)
                     } catch {
                         cleanupOnFailure()
@@ -581,5 +620,24 @@ final class AppUpdateStore: NSObject, ObservableObject {
         group.wait()
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: outData, as: UTF8.self))
+    }
+}
+
+/// Validates every HTTP redirect issued during update checks and asset
+/// downloads so `URLSession` can never follow redirects to untrusted hosts or
+/// non-HTTPS origins.
+private final class UpdateRedirectValidator: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let originalURL = task.originalRequest?.url,
+              let targetURL = request.url,
+              ReleaseMetadataParser.isAllowedRedirect(from: originalURL, to: targetURL) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
     }
 }

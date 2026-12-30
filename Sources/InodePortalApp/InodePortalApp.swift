@@ -90,12 +90,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    private func isMainPortalWindow(_ window: NSWindow) -> Bool {
+        guard window.contentView != nil, !(window is NSPanel) else { return false }
+        if window.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" {
+            return false
+        }
+        return window.frame.width >= 600 && window.frame.height >= 500
+    }
+
     /// Closing the window must behave like hiding a background chat/VPN app:
     /// the process and Portal session stay alive, and clicking the Dock icon
     /// brings the same window back.
     private func configureMainWindow() {
         guard retainedWindow == nil else { return }
-        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.frame.height > 200 }) else {
+        guard let window = NSApp.windows.first(where: { isMainPortalWindow($0) }) else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 self?.configureMainWindow()
             }
@@ -128,8 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG
     private func writeSnapshot(to path: String) {
-        let candidates = NSApp.windows.filter { $0.contentView != nil && $0.frame.height > 200 }
-        guard let window = NSApp.keyWindow ?? candidates.first ?? NSApp.windows.first(where: { $0.contentView != nil }),
+        let candidates = NSApp.windows.filter { isMainPortalWindow($0) }
+        guard let window = retainedWindow ?? candidates.first ?? NSApp.keyWindow ?? NSApp.windows.first(where: { $0.contentView != nil }),
               let view = window.contentView,
               let representation = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             fputs("Snapshot: no window/content view available\n", stderr)
@@ -280,8 +288,10 @@ struct InodePortalApp: App {
             return !portalController.hasSessionsRequiringLogout && !portalController.hasConnectingSessions
         }
         let delegate = appDelegate
-        updateStore.prepareForRelaunch = { [weak portalController, weak delegate] proceed in
+        updateStore.onWillTerminateForUpdate = { [weak delegate] in
             delegate?.skipQuitConfirmationForUpdate = true
+        }
+        updateStore.prepareForRelaunch = { [weak portalController] proceed in
             guard let portalController, portalController.hasSessionsRequiringLogout else {
                 _ = portalController?.beginLogoutForTermination()
                 proceed()

@@ -104,4 +104,47 @@ final class ReleaseMetadataTests: XCTestCase {
             XCTAssertEqual(error as? ReleaseMetadataError, .unsupportedRelease)
         }
     }
+
+    func testRejectsMalformedAPIDigestAndDisallowedRedirects() {
+        let badDigestJSON = """
+        {
+          "tag_name": "v0.2.1",
+          "html_url": "https://github.com/moonsign/inode-portal/releases/tag/v0.2.1",
+          "draft": false,
+          "prerelease": false,
+          "assets": [
+            {
+              "name": "iNode-Portal-0.2.1-arm64.zip",
+              "browser_download_url": "https://github.com/moonsign/inode-portal/releases/download/v0.2.1/iNode-Portal-0.2.1-arm64.zip",
+              "digest": "sha256:not-a-valid-hex-digest"
+            },
+            {
+              "name": "SHA256SUMS.txt",
+              "browser_download_url": "https://github.com/moonsign/inode-portal/releases/download/v0.2.1/SHA256SUMS.txt"
+            }
+          ]
+        }
+        """
+        XCTAssertThrowsError(try ReleaseMetadataParser.parseGitHubRelease(from: Data(badDigestJSON.utf8))) { error in
+            guard case ReleaseMetadataError.invalidDigest = error else {
+                XCTFail("Expected invalidDigest, got \(error)")
+                return
+            }
+        }
+
+        let apiURL = URL(string: "https://api.github.com/repos/moonsign/inode-portal/releases/latest")!
+        let apiRedirectOK = URL(string: "https://api.github.com/repositories/12345/releases/latest")!
+        let githubAssetURL = URL(string: "https://github.com/moonsign/inode-portal/releases/download/v0.2.1/iNode-Portal-0.2.1-arm64.zip")!
+        let cdnRedirectOK = URL(string: "https://release-assets.githubusercontent.com/github-production-release-asset/1/2")!
+        let evilRedirect = URL(string: "https://evil.example/payload.zip")!
+        let insecureRedirect = URL(string: "http://release-assets.githubusercontent.com/payload.zip")!
+
+        XCTAssertTrue(ReleaseMetadataParser.isAllowedRedirect(from: apiURL, to: apiRedirectOK))
+        XCTAssertFalse(ReleaseMetadataParser.isAllowedRedirect(from: apiURL, to: cdnRedirectOK))
+        XCTAssertFalse(ReleaseMetadataParser.isAllowedRedirect(from: apiURL, to: evilRedirect))
+
+        XCTAssertTrue(ReleaseMetadataParser.isAllowedRedirect(from: githubAssetURL, to: cdnRedirectOK))
+        XCTAssertFalse(ReleaseMetadataParser.isAllowedRedirect(from: githubAssetURL, to: evilRedirect))
+        XCTAssertFalse(ReleaseMetadataParser.isAllowedRedirect(from: githubAssetURL, to: insecureRedirect))
+    }
 }

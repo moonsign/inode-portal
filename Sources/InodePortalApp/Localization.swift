@@ -413,6 +413,8 @@ extension LocalizedMessage {
             return LocalizedMessage(key: "error.update.missing_checksums")
         case .untrustedDownloadURL(let url):
             return LocalizedMessage(key: "error.update.untrusted_url", .string(url))
+        case .invalidDigest(let raw):
+            return LocalizedMessage(key: "error.update.invalid_digest", .string(raw))
         case .missingChecksumEntry(let file):
             return LocalizedMessage(key: "error.update.missing_checksum_entry", .string(file))
         case .checksumMismatch:

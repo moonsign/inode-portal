@@ -95,6 +95,7 @@
 "error.portal.timeout.no_response" = "服务器未返回响应。";
 "error.portal.unsupported_auth_type" = "服务器请求的认证类型 %lld 不受此版本支持。";
 "error.update.checksum_mismatch" = "已下载压缩包的 SHA-256 校验失败。";
+"error.update.invalid_digest" = "发布元数据包含格式无效的 SHA-256 摘要：%@";
 "error.update.invalid_json" = "无法解析来自 GitHub 的发布信息。";
 "error.update.invalid_version" = "发布标签“%@”不是有效的版本号。";
 "error.update.missing_checksum_entry" = "SHA256SUMS.txt 中缺少 %@ 的校验和。";

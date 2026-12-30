@@ -95,6 +95,7 @@
 "error.portal.timeout.no_response" = "No response was received from the server.";
 "error.portal.unsupported_auth_type" = "The server requested authentication type %lld, which is not supported by this build.";
 "error.update.checksum_mismatch" = "SHA-256 verification failed for the downloaded archive.";
+"error.update.invalid_digest" = "Release metadata contained a malformed SHA-256 digest: %@";
 "error.update.invalid_json" = "Could not parse release information from GitHub.";
 "error.update.invalid_version" = "Release tag \"%@\" is not a valid version.";
 "error.update.missing_checksum_entry" = "SHA256SUMS.txt does not list a checksum for %@.";

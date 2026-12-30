@@ -98,6 +98,7 @@ public enum ReleaseMetadataError: Error, Equatable {
     case missingAppZipAsset
     case missingChecksumsAsset
     case untrustedDownloadURL(String)
+    case invalidDigest(String)
     case missingChecksumEntry(String)
     case checksumMismatch(expected: String, actual: String)
 }
@@ -124,10 +125,26 @@ public enum ReleaseMetadataParser {
         "release-assets.githubusercontent.com",
     ]
 
+    public static func isAllowedAPIURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else { return false }
+        return host == "api.github.com"
+    }
+
     public static func isAllowedDownloadURL(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https",
               let host = url.host?.lowercased() else { return false }
         return allowedDownloadHosts.contains(host)
+    }
+
+    /// Validates an HTTP redirect target against the origin policy:
+    /// API requests must stay on `api.github.com`, and release asset downloads
+    /// must stay on HTTPS hosts in `allowedDownloadHosts`.
+    public static func isAllowedRedirect(from originalURL: URL, to targetURL: URL) -> Bool {
+        if isAllowedAPIURL(originalURL) {
+            return isAllowedAPIURL(targetURL)
+        }
+        return isAllowedDownloadURL(targetURL)
     }
 
     /// Parse a GitHub `/releases/latest` response into verified download metadata.
@@ -168,7 +185,15 @@ public enum ReleaseMetadataParser {
             throw ReleaseMetadataError.untrustedDownloadURL(sumsAsset.browser_download_url)
         }
 
-        let apiDigest = parseSHA256Digest(zipAsset.digest)
+        let apiDigest: String?
+        if let rawDigest = zipAsset.digest?.trimmingCharacters(in: .whitespacesAndNewlines), !rawDigest.isEmpty {
+            guard let parsed = parseSHA256Digest(rawDigest) else {
+                throw ReleaseMetadataError.invalidDigest(rawDigest)
+            }
+            apiDigest = parsed
+        } else {
+            apiDigest = nil
+        }
         return GitHubReleaseInfo(
             tagName: release.tag_name,
             version: version,
