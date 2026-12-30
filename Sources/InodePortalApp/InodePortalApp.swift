@@ -58,10 +58,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 window.performClose(nil)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     print("Window test: after close hidden=\(NSApp.isHidden) visible=\(window.isVisible)")
-                    _ = self.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        print("Window test: after reopen hidden=\(NSApp.isHidden) visible=\(window.isVisible)")
-                        exit(0)
+                    var pid = ProcessInfo.processInfo.processIdentifier
+                    let target = NSAppleEventDescriptor(
+                        descriptorType: typeKernelProcessID,
+                        bytes: &pid,
+                        length: MemoryLayout<pid_t>.size
+                    )
+                    let reopenEvent = NSAppleEventDescriptor.appleEvent(
+                        withEventClass: AEEventClass(kCoreEventClass),
+                        eventID: AEEventID(kAEReopenApplication),
+                        targetDescriptor: target,
+                        returnID: AEReturnID(kAutoGenerateReturnID),
+                        transactionID: AETransactionID(kAnyTransactionID)
+                    )
+                    _ = AESendMessage(reopenEvent.aeDesc, nil, AESendMode(kAENoReply), kAEDefaultTimeout)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        let mainWindows = NSApp.windows.filter { self.isMainPortalWindow($0) }
+                        let visibleMain = mainWindows.filter(\.isVisible)
+                        print("Window test: after reopen hidden=\(NSApp.isHidden) visible=\(window.isVisible) mainWindows=\(mainWindows.count) visibleMain=\(visibleMain.count)")
+                        exit(mainWindows.count == 1 && visibleMain.count == 1 ? 0 : 1)
                     }
                 }
             }
@@ -167,6 +182,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let window = retainedWindow {
             if window.isMiniaturized { window.deminiaturize(nil) }
             if !window.isVisible { window.makeKeyAndOrderFront(nil) }
+            sender.activate(ignoringOtherApps: true)
+            // Return false so AppKit/SwiftUI does not also run its default
+            // reopen handler and spawn a second main window.
+            return false
         }
         sender.activate(ignoringOtherApps: true)
         return true
@@ -251,7 +270,7 @@ struct InodePortalApp: App {
     @StateObject private var updateStore = AppUpdateStore()
 
     var body: some Scene {
-        WindowGroup("iNode Portal — Apple Silicon") {
+        Window("iNode Portal — Apple Silicon", id: "main") {
             ContentView()
                 .environmentObject(controller)
                 .environmentObject(languageStore)
