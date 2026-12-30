@@ -18,7 +18,9 @@ An independent, native **arm64** macOS client for the H3C iNode **Portal v2** pr
 - **Running:** Apple Silicon Mac running macOS 13 or later.
 - **Building from source:** Xcode Command Line Tools (`swift` 5.9+ and `iconutil`; Xcode 26 / Swift 6.2+ enables macOS 26 Liquid Glass styling, while older toolchains automatically build the standard macOS UI).
 
-## Build & Install
+## Install
+
+Download the latest `iNode-Portal-*-arm64.zip` from [GitHub Releases](https://github.com/moonsign/inode-portal/releases), or build from source:
 
 ```sh
 git clone https://github.com/moonsign/inode-portal.git

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          uname -m
+          sw_vers
+          swift --version
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build and package release artifacts
+        run: ./scripts/package.sh
+
+      - name: Verify checksums, zip hygiene, and code signature
+        run: |
+          VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)"
+          ZIP="dist/iNode-Portal-${VERSION}-arm64.zip"
+
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+
+          if unzip -l "$ZIP" | grep -E '__MACOSX|/\._'; then
+            echo "Unexpected AppleDouble metadata found in $ZIP"
+            exit 1
+          fi
+
+          TMPDIR_VERIFY="$(mktemp -d /tmp/inode-ci-verify.XXXXXX)"
+          trap 'rm -rf "$TMPDIR_VERIFY"' EXIT
+          ditto -x -k "$ZIP" "$TMPDIR_VERIFY"
+          codesign --verify --deep --strict --verbose=2 "$TMPDIR_VERIFY/iNode Portal.app"
+          file "$TMPDIR_VERIFY/iNode Portal.app/Contents/MacOS/InodePortalApp" | grep -q "arm64"
+          file "dist/inode-portal-probe-arm64" | grep -q "arm64"
+
+      - name: Upload packaged artifacts
+        if: matrix.os == 'macos-26'
+        uses: actions/upload-artifact@v4
+        with:
+          name: inode-portal-arm64
+          path: |
+            dist/iNode-Portal-*-arm64.zip
+            dist/inode-portal-probe-arm64
+            dist/SHA256SUMS.txt
+          retention-days: 14
