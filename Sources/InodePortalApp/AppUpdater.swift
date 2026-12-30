@@ -43,6 +43,9 @@ final class AppUpdateStore: NSObject, ObservableObject {
     @Published var autoInstallWhenIdle: Bool {
         didSet {
             defaults.set(autoInstallWhenIdle, forKey: PreferenceKey.autoInstallWhenIdle)
+            if autoInstallWhenIdle {
+                installAvailableUpdateIfIdle()
+            }
         }
     }
 
@@ -214,15 +217,17 @@ final class AppUpdateStore: NSObject, ObservableObject {
             }
 
             let payloadData: Data
+            let freshResponseETag: String?
+            let isFreshResponse: Bool
             if http.statusCode == 304,
                let cached = self.defaults.data(forKey: PreferenceKey.cachedReleaseJSON) {
                 payloadData = cached
+                freshResponseETag = nil
+                isFreshResponse = false
             } else if http.statusCode == 200, let data {
                 payloadData = data
-                self.defaults.set(data, forKey: PreferenceKey.cachedReleaseJSON)
-                if let etag = http.value(forHTTPHeaderField: "ETag") {
-                    self.defaults.set(etag, forKey: PreferenceKey.lastETag)
-                }
+                freshResponseETag = http.value(forHTTPHeaderField: "ETag")
+                isFreshResponse = true
             } else {
                 DispatchQueue.main.async {
                     self.activeTask = nil
@@ -237,6 +242,12 @@ final class AppUpdateStore: NSObject, ObservableObject {
 
             do {
                 let release = try ReleaseMetadataParser.parseGitHubRelease(from: payloadData)
+                if isFreshResponse {
+                    self.defaults.set(payloadData, forKey: PreferenceKey.cachedReleaseJSON)
+                    if let etag = freshResponseETag {
+                        self.defaults.set(etag, forKey: PreferenceKey.lastETag)
+                    }
+                }
                 DispatchQueue.main.async {
                     self.activeTask = nil
                     self.lastCheckedAt = now
@@ -270,6 +281,16 @@ final class AppUpdateStore: NSObject, ObservableObject {
     func installAvailableUpdate() {
         guard let release = availableRelease else { return }
         installUpdate(release, userInitiated: true)
+    }
+
+    /// Triggers background installation of an already-discovered update once
+    /// no Portal session is active or connecting.
+    func installAvailableUpdateIfIdle() {
+        guard autoInstallWhenIdle,
+              !isBusy,
+              case .available(let release) = state,
+              isIdleForAutoInstall?() ?? false else { return }
+        installUpdate(release, userInitiated: false)
     }
 
     func openReleasePage() {
@@ -411,7 +432,10 @@ final class AppUpdateStore: NSObject, ObservableObject {
             }
 
             let extractedApp = extractDir.appendingPathComponent("iNode Portal.app", isDirectory: true)
-            guard FileManager.default.fileExists(atPath: extractedApp.path) else {
+            let appValues = try? extractedApp.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            guard appValues?.isSymbolicLink == false,
+                  appValues?.isDirectory == true,
+                  Self.hasNoEscapingSymlinks(under: extractDir, allowedRoot: extractedApp) else {
                 cleanupOnFailure()
                 failUpdate(LocalizedMessage(key: "update.error.app_missing"), userInitiated: userInitiated)
                 return
@@ -422,6 +446,8 @@ final class AppUpdateStore: NSObject, ObservableObject {
                   let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
                   let bundleID = plist["CFBundleIdentifier"] as? String,
                   bundleID == Self.expectedBundleID,
+                  let executableName = plist["CFBundleExecutable"] as? String,
+                  executableName == "InodePortalApp",
                   let extractedVersionRaw = plist["CFBundleShortVersionString"] as? String,
                   let extractedVersion = SemanticVersion(parsing: extractedVersionRaw),
                   extractedVersion == release.version else {
@@ -434,7 +460,10 @@ final class AppUpdateStore: NSObject, ObservableObject {
             // before checking the signature.
             _ = Self.runTool("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", extractedApp.path])
 
-            let codesign = Self.runTool("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", extractedApp.path])
+            let codesign = Self.runTool(
+                "/usr/bin/codesign",
+                arguments: ["--verify", "--deep", "--strict", "-R=identifier \"\(Self.expectedBundleID)\"", extractedApp.path]
+            )
             guard codesign.status == 0 else {
                 cleanupOnFailure()
                 failUpdate(LocalizedMessage(key: "update.error.signature_invalid"), userInitiated: userInitiated)
@@ -442,8 +471,8 @@ final class AppUpdateStore: NSObject, ObservableObject {
             }
 
             let executablePath = extractedApp.appendingPathComponent("Contents/MacOS/InodePortalApp").path
-            let archCheck = Self.runTool("/usr/bin/file", arguments: [executablePath])
-            guard archCheck.status == 0 && archCheck.output.contains("arm64") else {
+            let archCheck = Self.runTool("/usr/bin/file", arguments: ["-b", executablePath])
+            guard archCheck.status == 0 && archCheck.output.contains("Mach-O") && archCheck.output.contains("arm64") else {
                 cleanupOnFailure()
                 failUpdate(LocalizedMessage(key: "update.error.arch_invalid"), userInitiated: userInitiated)
                 return
@@ -590,6 +619,30 @@ final class AppUpdateStore: NSObject, ObservableObject {
             }
             self.onLog?(LocalizedMessage(key: "update.log.failed", .message(message)))
         }
+    }
+
+    private static func hasNoEscapingSymlinks(under directory: URL, allowedRoot: URL) -> Bool {
+        let rootPath = allowedRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isSymbolicLinkKey],
+            options: []
+        ) else {
+            return false
+        }
+        for case let itemURL as URL in enumerator {
+            guard let values = try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]) else {
+                return false
+            }
+            if values.isSymbolicLink == true {
+                let resolved = itemURL.resolvingSymlinksInPath().standardizedFileURL.path
+                if resolved != rootPath && !resolved.hasPrefix(rootPrefix) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     private static func runTool(_ path: String, arguments: [String]) -> (status: Int32, output: String) {

@@ -56,7 +56,9 @@ struct ContentView: View {
     @StateObject private var locationRouteStore = LocationRouteStore()
     @Namespace private var mainTabNamespace
     @Namespace private var profileBarNamespace
+    @Namespace private var profileBarScrollNamespace
     @Namespace private var activityScopeNamespace
+    @Namespace private var activityScopeScrollNamespace
     @State private var selectedTab: AppTab = AppTab.initial
     @State private var activityScope: ActivityScope = .all
     @State private var pendingDeleteProfileID: UUID?
@@ -160,7 +162,7 @@ struct ContentView: View {
             ViewThatFits(in: .horizontal) {
                 profileBarGroup
                 ScrollView(.horizontal, showsIndicators: false) {
-                    profileBarItems
+                    profileBarItems(in: profileBarScrollNamespace)
                 }
                 .padding(3)
                 .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 8, fallbackOpacity: 0.055)
@@ -182,76 +184,74 @@ struct ContentView: View {
     }
 
     private var profileBarGroup: some View {
-        profileBarItems
+        profileBarItems(in: profileBarNamespace)
             .padding(3)
             .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 8, fallbackOpacity: 0.055)
             .animation(.spring(response: 0.32, dampingFraction: 0.82), value: controller.selectedProfileID)
     }
 
-    private var profileBarItems: some View {
+    private func profileBarItems(in namespace: Namespace.ID) -> some View {
         HStack(spacing: 3) {
             ForEach(controller.profiles) { profile in
                 let isSelected = controller.selectedProfileID == profile.id
                 let canDelete = controller.canDeleteProfile(profile.id)
                 let showClose = canDelete && hoveredProfileID == profile.id
                 HStack(spacing: 4) {
+                    ZStack {
+                        if showClose {
+                            Button {
+                                pendingDeleteProfileID = profile.id
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(hoveredCloseProfileID == profile.id ? destructiveRed : Color.secondary)
+                                    .frame(width: 15, height: 15)
+                                    .background(
+                                        Circle().fill(
+                                            hoveredCloseProfileID == profile.id
+                                                ? destructiveRed.opacity(0.16)
+                                                : Color.primary.opacity(0.10)
+                                        )
+                                    )
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .focusable(false)
+                            .onHover { hovering in
+                                hoveredCloseProfileID = hovering ? profile.id : (hoveredCloseProfileID == profile.id ? nil : hoveredCloseProfileID)
+                            }
+                            .help(language.localized("ui.remove_this_connection_2"))
+                            .accessibilityLabel(language.localized("ui.remove_this_connection_2"))
+                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                        } else if profile.id == controller.defaultProfileID {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(profileStatusColor(profile.id))
+                                .accessibilityLabel(language.localized("ui.default_connection"))
+                        } else {
+                            Circle()
+                                .fill(profileStatusColor(profile.id))
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(width: 15, height: 15)
+
                     Button {
                         controller.selectProfile(profile.id)
                     } label: {
-                        HStack(spacing: 5) {
-                            if profile.id == controller.defaultProfileID {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(profileStatusColor(profile.id))
-                                    .frame(width: 8, height: 8)
-                                    .accessibilityLabel(language.localized("ui.default_connection"))
-                            } else {
-                                Circle()
-                                    .fill(profileStatusColor(profile.id))
-                                    .frame(width: 6, height: 6)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(profile.name.isEmpty ? language.localized("routes.unnamed") : profile.name)
-                                .lineLimit(1)
-                        }
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.leading, 11)
-                        .padding(.trailing, showClose ? 2 : 11)
-                        .padding(.vertical, 5)
-                        .contentShape(Rectangle())
+                        Text(profile.name.isEmpty ? language.localized("routes.unnamed") : profile.name)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .focusable(false)
                     .disabled(!controller.canModifyProfiles && !isSelected)
-
-                    if showClose {
-                        Button {
-                            pendingDeleteProfileID = profile.id
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(hoveredCloseProfileID == profile.id ? destructiveRed : Color.secondary)
-                                .frame(width: 15, height: 15)
-                                .background(
-                                    Circle().fill(
-                                        hoveredCloseProfileID == profile.id
-                                            ? destructiveRed.opacity(0.16)
-                                            : Color.primary.opacity(0.10)
-                                    )
-                                )
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                        .padding(.trailing, 6)
-                        .onHover { hovering in
-                            hoveredCloseProfileID = hovering ? profile.id : (hoveredCloseProfileID == profile.id ? nil : hoveredCloseProfileID)
-                        }
-                        .help(language.localized("ui.remove_this_connection_2"))
-                        .accessibilityLabel(language.localized("ui.remove_this_connection_2"))
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                    }
                 }
+                .padding(.leading, 8)
+                .padding(.trailing, 11)
                 .foregroundStyle(appGlassTabForeground(
                     selected: isSelected,
                     unselected: Color.secondary,
@@ -260,7 +260,7 @@ struct ContentView: View {
                 .background {
                     GlassTabSelectionBackground(
                         selected: isSelected,
-                        namespace: profileBarNamespace,
+                        namespace: namespace,
                         id: "profile-tab",
                         cornerRadius: appInnerPillRadius(glassOuter: 16, padding: 3, legacyRadius: 6),
                         legacyFill: appAccent.opacity(0.12),
@@ -268,6 +268,10 @@ struct ContentView: View {
                     )
                 }
                 .contentShape(Capsule())
+                .onTapGesture {
+                    guard controller.canModifyProfiles || isSelected else { return }
+                    controller.selectProfile(profile.id)
+                }
                 .onHover { hovering in
                     withAnimation(.easeOut(duration: 0.14)) {
                         if hovering {
@@ -532,7 +536,6 @@ struct ContentView: View {
                         Text(language.localized("ui.checking_gateway"))
                     }
                     .frame(maxWidth: .infinity)
-                    .foregroundStyle(appProminentLabelColor())
                 }
                 .appSecondaryButton()
                 .controlSize(.large)
@@ -798,12 +801,12 @@ struct ContentView: View {
                 if activityScopes.count > 1 {
                     HStack(spacing: 0) {
                         ViewThatFits(in: .horizontal) {
-                            activityScopeItems
+                            activityScopeItems(in: activityScopeNamespace)
                                 .padding(3)
                                 .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 14, fallbackOpacity: 0)
                                 .animation(.spring(response: 0.32, dampingFraction: 0.82), value: activityScope)
                             ScrollView(.horizontal, showsIndicators: false) {
-                                activityScopeItems
+                                activityScopeItems(in: activityScopeScrollNamespace)
                             }
                             .padding(3)
                             .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 14, fallbackOpacity: 0)
@@ -866,7 +869,7 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var activityScopeItems: some View {
+    private func activityScopeItems(in namespace: Namespace.ID) -> some View {
         HStack(spacing: 4) {
             ForEach(activityScopes, id: \.self) { scope in
                 let selected = scope == effectiveActivityScope
@@ -890,7 +893,7 @@ struct ContentView: View {
                 .background {
                     GlassTabSelectionBackground(
                         selected: selected,
-                        namespace: activityScopeNamespace,
+                        namespace: namespace,
                         id: "activity-scope",
                         cornerRadius: 13,
                         legacyFill: appAccent,
@@ -1215,7 +1218,7 @@ private struct SettingsButton: View {
                 SettingsCogIcon(showBadge: showBadge)
             }
             .appSecondaryButton()
-            .controlSize(.large)
+            .controlSize(.regular)
             .help(language.localized("header.settings.help"))
             .accessibilityLabel(language.localized("header.settings.accessibility"))
         }

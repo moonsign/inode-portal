@@ -28,6 +28,9 @@ final class AutoRunStore: ObservableObject {
         let status = SMAppService.mainApp.status
         lastStatus = status
         isEnabled = Self.isAutomaticallyStarted(status)
+        if status == .enabled || status == .notRegistered {
+            errorMessage = nil
+        }
     }
 
     func setEnabled(_ enabled: Bool) {

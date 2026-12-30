@@ -32,7 +32,7 @@ cd inode-portal
 
 To install the app:
 
-1. Copy `dist/iNode Portal.app` (or unzip `dist/iNode-Portal-0.1.0-arm64.zip`) into `/Applications`.
+1. Copy `dist/iNode Portal.app` (or unzip `dist/iNode-Portal-*-arm64.zip`) into `/Applications`.
 2. Because the app is ad-hoc signed and not notarized, open it once via **Right-click → Open**, or clear quarantine if downloaded:
    ```sh
    xattr -dr com.apple.quarantine "/Applications/iNode Portal.app"

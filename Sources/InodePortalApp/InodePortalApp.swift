@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminating = false
     private var isSystemPoweringOff = false
     private var stateObserver: AnyCancellable?
+    var idleAutoInstallObserver: AnyCancellable?
     private var retainedWindow: NSWindow?
     private var closeObserver: NSObjectProtocol?
     private var powerOffObserver: NSObjectProtocol?
@@ -288,6 +289,17 @@ struct InodePortalApp: App {
             return !portalController.hasSessionsRequiringLogout && !portalController.hasConnectingSessions
         }
         let delegate = appDelegate
+        let updater = updateStore
+        delegate.idleAutoInstallObserver = Publishers.CombineLatest(
+            portalController.$hasSessionsRequiringLogout,
+            portalController.$hasConnectingSessions
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak updater] requiresLogout, connecting in
+            if !requiresLogout && !connecting {
+                updater?.installAvailableUpdateIfIdle()
+            }
+        }
         updateStore.onWillTerminateForUpdate = { [weak delegate] in
             delegate?.skipQuitConfirmationForUpdate = true
         }
