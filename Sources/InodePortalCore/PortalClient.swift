@@ -80,7 +80,7 @@ public final class PortalClient {
         self.localNetwork = try NetworkInfo.resolve(toward: server, port: port)
         var generator = SystemRandomNumberGenerator()
         self.serial = UInt16.random(in: 1...65534, using: &generator)
-        self.fd = try PortalClient.openBoundSocket(localIP: localNetwork.ipBytes)
+        self.fd = try PortalClient.openBoundSocket(localIP: localNetwork.ipBytes, server: server)
         var wakeFDs: [Int32] = [-1, -1]
         guard Darwin.pipe(&wakeFDs) == 0 else {
             let message = String(cString: strerror(errno))
@@ -174,7 +174,7 @@ public final class PortalClient {
         return requested
     }
 
-    private static func openBoundSocket(localIP: [UInt8]) throws -> Int32 {
+    private static func openBoundSocket(localIP: [UInt8], server: String) throws -> Int32 {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else {
             throw PortalError.socket(String(cString: strerror(errno)))
@@ -192,8 +192,12 @@ public final class PortalClient {
             }
         }
         guard result == 0 else {
-            let message = String(cString: strerror(errno))
+            let err = errno
+            let message = String(cString: strerror(err))
             close(fd)
+            if err == EADDRNOTAVAIL || err == EHOSTUNREACH || err == ENETUNREACH {
+                throw NetworkInfoError.noRoute(server)
+            }
             throw PortalError.socket("Could not bind UDP socket to \(NetworkInfo.formatIPv4(localIP)): \(message)")
         }
         return fd

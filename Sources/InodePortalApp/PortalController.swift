@@ -1187,6 +1187,7 @@ final class PortalController: ObservableObject {
             } catch {
                 client?.closeSocket()
                 let localized = LocalizedMessage.forError(error)
+                let unreachable = Self.isGatewayUnreachableError(error)
                 DispatchQueue.main.async {
                     guard let self, let runtime, self.sessions[profileID] === runtime,
                           runtime.isGenerationCurrent(generation) else { return }
@@ -1194,11 +1195,29 @@ final class PortalController: ObservableObject {
                     runtime.gateway = nil
                     runtime.state = .idle
                     runtime.statusMessage = LocalizedMessage(key: "portal.error.unreachable", .message(localized))
-                    self.appendLog(profileID: profileID, key: "portal.log.probe_failed", .message(localized))
+                    if !unreachable {
+                        self.appendLog(profileID: profileID, key: "portal.log.probe_failed", .message(localized))
+                    }
                     self.publish(profileID)
                 }
             }
         }
+    }
+
+    private static func isGatewayUnreachableError(_ error: Error) -> Bool {
+        if let netError = error as? NetworkInfoError {
+            if case .noRoute = netError { return true }
+            return false
+        }
+        if let portalError = error as? PortalError {
+            switch portalError {
+            case .timeout, .socket, .sendFailed:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 
     func connect() {
