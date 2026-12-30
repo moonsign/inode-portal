@@ -681,6 +681,7 @@ struct RouteToolsView: View {
 struct AutoRoutesView: View {
     @EnvironmentObject private var languageStore: LanguageStore
     @EnvironmentObject private var store: LocationRouteStore
+    @EnvironmentObject private var commandBus: AppCommandBus
     @State private var showEditor = false
 
     private var language: AppLanguage { languageStore.language }
@@ -700,6 +701,13 @@ struct AutoRoutesView: View {
                 showEditor = true
             }
             #endif
+            commandBus.isModalSheetPresented = showEditor
+        }
+        .onChange(of: showEditor) { isPresented in
+            commandBus.isModalSheetPresented = isPresented
+        }
+        .onDisappear {
+            commandBus.isModalSheetPresented = false
         }
         .sheet(isPresented: $showEditor) {
             AutoRoutesEditorSheet(config: store.config)
@@ -1113,6 +1121,7 @@ private struct EditableRouteLocation: Identifiable, Equatable {
 struct AutoRoutesEditorSheet: View {
     @EnvironmentObject private var languageStore: LanguageStore
     @EnvironmentObject private var store: LocationRouteStore
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @State private var locations: [EditableRouteLocation]
     @State private var selectedID: UUID?
@@ -1128,60 +1137,74 @@ struct AutoRoutesEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.3")
-                    .foregroundStyle(appAccent)
-                Text(language.localized("routes.edit_auto_routes"))
-                    .font(.system(size: 16, weight: .semibold))
-                Spacer()
-                Text(language.localized("routes.entries", String(describing: locations.count)))
-                    .font(.caption2)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(LinearGradient(colors: [appAccent, appAccentDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 28, height: 28)
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    Text(language.localized("routes.edit_auto_routes"))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                    Spacer()
+                    Text(language.localized("routes.entries", String(describing: locations.count)))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .monospacedDigit()
+                }
+                Text(language.localized("routes.entries_lower_in_the_list"))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(language.localized("routes.entries_lower_in_the_list"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
                 sidebar
-                Divider()
                 detailPane
             }
-            .frame(height: 330)
+            .frame(height: 398)
 
             if let validationMessage {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .font(.caption)
+                        .padding(.top, 1)
                     Text(validationMessage.text(language))
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
-                .padding(9)
+                .padding(10)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.orange.opacity(0.10))
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.orange.opacity(0.12))
                 )
             }
+
+            Divider()
 
             HStack(spacing: 10) {
                 Button(language.localized("routes.clear_all")) {
                     showClearConfirm = true
                 }
                 .appSecondaryButton()
-                .controlSize(.small)
+                .controlSize(.regular)
                 .disabled(locations.isEmpty)
                 Spacer()
                 Button(language.localized("common.cancel")) {
                     dismiss()
                 }
                 .appSecondaryButton()
-                .controlSize(.small)
+                .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
                 Button {
                     save()
@@ -1190,12 +1213,19 @@ struct AutoRoutesEditorSheet: View {
                         .foregroundStyle(appProminentLabelColor())
                 }
                 .appProminentButton(tint: appAccent)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 660)
+        .padding(18)
+        .frame(width: 636)
+        .background {
+            if #available(macOS 26.0, *) {
+                LiquidGlassBackdrop()
+            } else {
+                Color(nsColor: .windowBackgroundColor)
+            }
+        }
         .alert(language.localized("routes.clear_all_route_locations"), isPresented: $showClearConfirm) {
             Button(language.localized("routes.clear_all_2"), role: .destructive) {
                 clearDraft()
@@ -1212,94 +1242,114 @@ struct AutoRoutesEditorSheet: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Text(language.localized("routes.locations"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    addLocation()
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help(language.localized("routes.add_location"))
-                Button {
-                    deleteSelected()
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .disabled(selectedID == nil)
-                .help(language.localized("routes.remove_selected_location"))
-            }
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 2) {
-                    ForEach(locations) { location in
-                        sidebarRow(location)
+        Card(fillHeight: true) {
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle(language.localized("routes.locations").uppercased(), systemImage: "mappin.and.ellipse")
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 3) {
+                        ForEach(locations) { location in
+                            sidebarRow(location)
+                        }
                     }
+                    .padding(4)
                 }
-                .padding(3)
-            }
-            .frame(maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.025))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-            HStack(spacing: 4) {
-                Button {
-                    moveSelected(-1)
-                } label: {
-                    Image(systemName: "arrow.up")
+                .frame(maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: appInnerPillRadius(glassOuter: 24, padding: 14, legacyRadius: 8), style: .continuous)
+                        .fill(Color.primary.opacity(0.025))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: appInnerPillRadius(glassOuter: 24, padding: 14, legacyRadius: 8), style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+
+                HStack(spacing: 5) {
+                    Button {
+                        addLocation()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 14, height: 14)
+                    }
+                    .appSecondaryButton()
+                    .controlSize(.small)
+                    .help(language.localized("routes.add_location"))
+
+                    Button {
+                        deleteSelected()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 14, height: 14)
+                    }
+                    .appSecondaryButton()
+                    .controlSize(.small)
+                    .disabled(selectedID == nil)
+                    .help(language.localized("routes.remove_selected_location"))
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        moveSelected(-1)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 14, height: 14)
+                    }
+                    .appSecondaryButton()
+                    .controlSize(.small)
+                    .disabled(selectedIndex == nil || selectedIndex == 0)
+                    .help(language.localized("routes.move_earlier"))
+
+                    Button {
+                        moveSelected(1)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 14, height: 14)
+                    }
+                    .appSecondaryButton()
+                    .controlSize(.small)
+                    .disabled(selectedIndex == nil || selectedIndex == locations.count - 1)
+                    .help(language.localized("routes.move_later"))
                 }
-                .appSecondaryButton()
-                .controlSize(.mini)
-                .disabled(selectedIndex == nil || selectedIndex == 0)
-                .help(language.localized("routes.move_earlier"))
-                Button {
-                    moveSelected(1)
-                } label: {
-                    Image(systemName: "arrow.down")
-                }
-                .appSecondaryButton()
-                .controlSize(.mini)
-                .disabled(selectedIndex == nil || selectedIndex == locations.count - 1)
-                .help(language.localized("routes.move_later"))
-                Spacer()
             }
         }
-        .frame(width: 190)
+        .frame(width: 204)
     }
 
     private func sidebarRow(_ location: EditableRouteLocation) -> some View {
         let selected = location.id == selectedID
+        let rowFill: Color = {
+            guard selected else { return .clear }
+            return appAccent.opacity(colorScheme == .dark ? 0.28 : 0.16)
+        }()
         return Button {
             selectedID = location.id
         } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(location.name.isEmpty ? language.localized("routes.unnamed") : location.name)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(selected ? appAccent : Color.primary)
-                    .lineLimit(1)
-                Text(location.gateway.isEmpty ? language.localized("routes.no_gateway") : location.gateway)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            HStack(spacing: 7) {
+                Capsule()
+                    .fill(selected ? appAccent : Color.clear)
+                    .frame(width: 3, height: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(location.name.isEmpty ? language.localized("routes.unnamed") : location.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    Text(location.gateway.isEmpty ? language.localized("routes.no_gateway") : location.gateway)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 7)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? appAccent.opacity(0.12) : Color.clear)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(rowFill)
             )
             .contentShape(Rectangle())
         }
@@ -1309,87 +1359,98 @@ struct AutoRoutesEditorSheet: View {
 
     @ViewBuilder
     private var detailPane: some View {
-        if let index = selectedIndex {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(language.localized("routes.location_entry"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(language.localized("routes.position_of", String(describing: index + 1), String(describing: locations.count)))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+        Card(fillHeight: true) {
+            if let index = selectedIndex {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            sectionTitle(language.localized("routes.location_entry").uppercased(), systemImage: "pencil.line")
+                            Spacer()
+                            Text(language.localized("routes.position_of", String(describing: index + 1), String(describing: locations.count)))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        labeledField(language.localized("routes.name_id")) {
+                            TextField("location1", text: textBinding(\.name))
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        labeledField(language.localized("routes.match_ipv4_prefixes"),
+                                     hint: language.localized("routes.comma_separated_include_a_trailing")) {
+                            TextField("192.0.2.*, 198.51.100.*", text: textBinding(\.matchText))
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        labeledField(language.localized("routes.gateway"),
+                                     hint: language.localized("routes.ipv4_gateway_or_use_third")) {
+                            TextField(language.localized("routes.gateway_address_or_third_template"), text: textBinding(\.gateway))
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        labeledField(language.localized("routes.destinations"),
+                                     hint: language.localized("routes.one_ipv4_cidr_per_line")) {
+                            routesEditor
+                        }
                     }
-                    labeledField(language.localized("routes.name_id")) {
-                        TextField("location1", text: textBinding(\.name))
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    labeledField(language.localized("routes.match_ipv4_prefixes"),
-                                 hint: language.localized("routes.comma_separated_include_a_trailing")) {
-                        TextField("192.0.2.*, 198.51.100.*", text: textBinding(\.matchText))
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    labeledField(language.localized("routes.gateway"),
-                                 hint: language.localized("routes.ipv4_gateway_or_use_third")) {
-                        TextField(language.localized("routes.gateway_address_or_third_template"), text: textBinding(\.gateway))
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    labeledField(language.localized("routes.destinations"),
-                                 hint: language.localized("routes.one_ipv4_cidr_per_line")) {
-                        routesEditor
-                    }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 2)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            VStack(spacing: 10) {
-                Image(systemName: "mappin.and.ellipse")
-                    .font(.system(size: 22))
-                    .foregroundStyle(.secondary)
-                Text(language.localized("routes.no_location_selected"))
-                    .font(.system(size: 12, weight: .semibold))
-                Text(language.localized("routes.add_a_location_to_define"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button(language.localized("routes.add_location_2")) {
-                    addLocation()
+                .padding(.horizontal, -4)
+                .padding(.vertical, -4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                VStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.primary.opacity(0.05))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(language.localized("routes.no_location_selected"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(language.localized("routes.add_a_location_to_define"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button(language.localized("routes.add_location_2")) {
+                        addLocation()
+                    }
+                    .appSecondaryButton()
+                    .controlSize(.regular)
                 }
-                .appSecondaryButton()
-                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private var routesEditor: some View {
         let binding = textBinding(\.routesText)
+        let innerRadius = appInnerPillRadius(glassOuter: 24, padding: 14, legacyRadius: 8)
         return ZStack(alignment: .topLeading) {
             if binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(language.localized("routes.one_ipv4_cidr_per_line_2"))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(.tertiary)
-                    .padding(.top, 5)
-                    .padding(.leading, 6)
+                    .padding(.top, 7)
+                    .padding(.leading, 9)
                     .allowsHitTesting(false)
             }
             TextEditor(text: binding)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11.5, design: .monospaced))
                 .scrollContentBackground(.hidden)
-                .padding(2)
+                .scrollIndicators(.never)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
         }
-        .frame(height: 104)
+        .frame(height: 100)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                 .fill(Color.primary.opacity(0.025))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
         )
     }
 

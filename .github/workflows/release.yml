@@ -4,26 +4,55 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to build and publish (e.g. v0.2.5)'
+        required: true
+        type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   release:
     name: Build & Publish Release (arm64)
     runs-on: macos-26
+    timeout-minutes: 35
 
     steps:
+      - name: Resolve release tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "Invalid release tag format: $RELEASE_TAG"
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists"
+            exit 1
+          fi
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Verify tag matches Info.plist version
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          TAG_VERSION="${RELEASE_TAG#v}"
           BASE_VERSION="${TAG_VERSION%%-*}"
           PLIST_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)"
           if [ "$BASE_VERSION" != "$PLIST_VERSION" ]; then
-            echo "Tag version ($BASE_VERSION from $GITHUB_REF_NAME) does not match Info.plist CFBundleShortVersionString ($PLIST_VERSION)"
+            echo "Tag version ($BASE_VERSION from $RELEASE_TAG) does not match Info.plist CFBundleShortVersionString ($PLIST_VERSION)"
             exit 1
           fi
           echo "PLIST_VERSION=$PLIST_VERSION" >> "$GITHUB_ENV"
@@ -59,12 +88,12 @@ jobs:
           SUMS="dist/SHA256SUMS.txt"
 
           EXTRA_ARGS=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+          if [[ "$RELEASE_TAG" == *-* ]]; then
             EXTRA_ARGS+=(--prerelease)
           fi
 
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
             "$ZIP" "$PROBE" "$SUMS" \
-            --title "iNode Portal $GITHUB_REF_NAME" \
+            --title "iNode Portal $RELEASE_TAG" \
             --generate-notes \
             "${EXTRA_ARGS[@]}"

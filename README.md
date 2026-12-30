@@ -62,7 +62,7 @@ swift test                                                  # Run unit tests
 
 - **Scope:** Implements H3C Portal v2 authentication only. SSL VPN, 802.1X, EAD/posture checks, and SMS/captcha challenges are not supported.
 - **Protocol security:** H3C Portal v2 uses unkeyed MD5 packet digests and fixed-key TEA password obfuscation rather than modern transport encryption. Use it only on your organization's access network.
-- **Keychain across rebuilds:** Local builds are ad-hoc signed with a stable bundle identifier requirement (`dev.inodeportal.app`) so granting **Always Allow** in Keychain Access persists across rebuilds.
+- **Keychain across updates/rebuilds:** Ad-hoc signed builds have no certificate identity, so macOS Keychain pins **Always Allow** to each build's binary hash and prompts once after each update. Signing local builds with a persistent Code Signing certificate via `CODESIGN_IDENTITY` preserves Keychain access across rebuilds.
 
 ## License
 

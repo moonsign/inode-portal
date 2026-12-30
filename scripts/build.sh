@@ -31,6 +31,17 @@ rm -rf "$STAGING"
 mkdir -p "$STAGING/Contents/MacOS" "$STAGING/Contents/Resources"
 cp "$BIN_DIR/InodePortalApp" "$STAGING/Contents/MacOS/InodePortalApp"
 strip -x "$STAGING/Contents/MacOS/InodePortalApp"
+# SwiftPM stamps LC_BUILD_VERSION with sdk=13.0 (matching the deployment
+# target), which forces macOS 26+ AppKit into legacy pre-26 control styling
+# (old round switches/pickers). Stamp the actual installed SDK version while
+# keeping minos=13.0 so macOS 26+ renders native Liquid Glass controls and
+# macOS 13-15 remain supported.
+SDK_VERSION="$(xcrun --show-sdk-version 2>/dev/null || true)"
+if [ -n "$SDK_VERSION" ] && command -v vtool >/dev/null 2>&1; then
+    vtool -set-build-version macos 13.0 "$SDK_VERSION" -replace \
+        -output "$STAGING/Contents/MacOS/InodePortalApp" \
+        "$STAGING/Contents/MacOS/InodePortalApp"
+fi
 cp "$ROOT/Info.plist" "$STAGING/Contents/Info.plist"
 
 ICONSET="$ROOT/.build/AppIcon.iconset"
@@ -50,10 +61,11 @@ xattr -d com.apple.FinderInfo "$STAGING" 2>/dev/null || true
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 SIGN_ARGS=(--force --options runtime --sign "$CODESIGN_IDENTITY" --identifier dev.inodeportal.app)
 if [ "$CODESIGN_IDENTITY" = "-" ]; then
-    # An ad-hoc signature's default designated requirement is its CDHash, which
-    # changes on every rebuild and makes macOS treat each build as a new app for
-    # Keychain ACLs ("Always Allow" forgets it). Anchor the local signature to
-    # the stable bundle identifier instead.
+    # Attach a stable designated identifier requirement to ad-hoc builds so
+    # updater signature verification matches across releases. Note that macOS
+    # Keychain still pins ad-hoc ACLs to the binary CDHash; set
+    # CODESIGN_IDENTITY to a local or Developer ID Code Signing certificate to
+    # preserve Keychain "Always Allow" across rebuilds.
     SIGN_ARGS+=(--requirements '=designated => identifier "dev.inodeportal.app"')
 elif [[ "$CODESIGN_IDENTITY" == *"Developer ID"* ]]; then
     SIGN_ARGS+=(--timestamp)

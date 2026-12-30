@@ -132,8 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.styleMask.remove(.resizable)
         window.styleMask.remove(.fullScreen)
         window.collectionBehavior.remove(.fullScreenPrimary)
+        // Keep the disabled zoom traffic light visible rather than hidden so
+        // macOS 26's left-aligned window title stays clear of the button slot.
         window.standardWindowButton(.zoomButton)?.isEnabled = false
-        window.standardWindowButton(.zoomButton)?.isHidden = true
         let compactWindowVersionKey = "compactWindowLayoutVersion"
         if UserDefaults.standard.integer(forKey: compactWindowVersionKey) < 7 {
             UserDefaults.standard.set(7, forKey: compactWindowVersionKey)
@@ -178,16 +179,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Activate before unhiding/ordering front so Liquid Glass renders
+        // immediately in its active appearance instead of flashing its
+        // dimmer inactive tint first.
+        sender.activate(ignoringOtherApps: true)
         sender.unhide(nil)
         if let window = retainedWindow {
             if window.isMiniaturized { window.deminiaturize(nil) }
             if !window.isVisible { window.makeKeyAndOrderFront(nil) }
-            sender.activate(ignoringOtherApps: true)
             // Return false so AppKit/SwiftUI does not also run its default
             // reopen handler and spawn a second main window.
             return false
         }
-        sender.activate(ignoringOtherApps: true)
         return true
     }
 
@@ -261,6 +264,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
+final class AppCommandBus: ObservableObject {
+    @Published var selectedTab: AppTab = AppTab.initial
+    @Published var toolsRefreshTick: Int = 0
+    @Published var isModalSheetPresented = false
+
+    func canRefresh(controller: PortalController) -> Bool {
+        guard !isModalSheetPresented else { return false }
+        switch selectedTab {
+        case .connection:
+            return controller.state == .idle
+                && !controller.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .tools:
+            return true
+        case .activity:
+            return false
+        }
+    }
+
+    func triggerRefresh(controller: PortalController) {
+        guard !isModalSheetPresented else { return }
+        switch selectedTab {
+        case .connection:
+            guard canRefresh(controller: controller) else { return }
+            controller.probeGateway()
+        case .tools:
+            toolsRefreshTick &+= 1
+        case .activity:
+            break
+        }
+    }
+}
+
+private struct PortalViewCommands: Commands {
+    @FocusedObject private var commandBus: AppCommandBus?
+    @ObservedObject var controller: PortalController
+    @ObservedObject var languageStore: LanguageStore
+
+    private var canSwitchTabs: Bool {
+        guard let commandBus else { return false }
+        return !commandBus.isModalSheetPresented
+    }
+
+    private var canRefresh: Bool {
+        guard let commandBus else { return false }
+        return commandBus.canRefresh(controller: controller)
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            Button(languageStore.language.localized("ui.connection")) {
+                commandBus?.selectedTab = .connection
+            }
+            .keyboardShortcut("1", modifiers: .command)
+            .disabled(!canSwitchTabs)
+
+            Button(languageStore.language.localized("ui.activity")) {
+                commandBus?.selectedTab = .activity
+            }
+            .keyboardShortcut("2", modifiers: .command)
+            .disabled(!canSwitchTabs)
+
+            Button(languageStore.language.localized("ui.tools")) {
+                commandBus?.selectedTab = .tools
+            }
+            .keyboardShortcut("3", modifiers: .command)
+            .disabled(!canSwitchTabs)
+
+            Divider()
+
+            Button(languageStore.language.localized("routes.refresh")) {
+                commandBus?.triggerRefresh(controller: controller)
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(!canRefresh)
+        }
+    }
+}
+
 @main
 struct InodePortalApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -268,6 +350,7 @@ struct InodePortalApp: App {
     @StateObject private var languageStore = LanguageStore()
     @StateObject private var autoRun = AutoRunStore()
     @StateObject private var updateStore = AppUpdateStore()
+    @StateObject private var commandBus = AppCommandBus()
 
     var body: some Scene {
         Window("iNode Portal — Apple Silicon", id: "main") {
@@ -276,6 +359,8 @@ struct InodePortalApp: App {
                 .environmentObject(languageStore)
                 .environmentObject(autoRun)
                 .environmentObject(updateStore)
+                .environmentObject(commandBus)
+                .focusedSceneObject(commandBus)
                 .environment(\.locale, languageStore.language.locale)
                 .onAppear {
                     wireAppLifecycle()
@@ -285,6 +370,7 @@ struct InodePortalApp: App {
         .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .newItem) { }
+            PortalViewCommands(controller: controller, languageStore: languageStore)
         }
 
         Settings {

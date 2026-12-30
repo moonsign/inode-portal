@@ -523,6 +523,7 @@ final class RouteTableStore: ObservableObject {
 
 struct RouteTableView: View {
     @EnvironmentObject private var languageStore: LanguageStore
+    @EnvironmentObject private var commandBus: AppCommandBus
     @StateObject private var store = RouteTableStore()
 
     private var language: AppLanguage { languageStore.language }
@@ -550,6 +551,9 @@ struct RouteTableView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             store.start()
+        }
+        .onChange(of: commandBus.toolsRefreshTick) { _ in
+            store.refresh(showProgress: true)
         }
         .onDisappear {
             store.stop()

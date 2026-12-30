@@ -53,13 +53,13 @@ struct ContentView: View {
     @EnvironmentObject private var languageStore: LanguageStore
     @EnvironmentObject private var autoRun: AutoRunStore
     @EnvironmentObject private var updateStore: AppUpdateStore
+    @EnvironmentObject private var commandBus: AppCommandBus
     @StateObject private var locationRouteStore = LocationRouteStore()
     @Namespace private var mainTabNamespace
     @Namespace private var profileBarNamespace
     @Namespace private var profileBarScrollNamespace
     @Namespace private var activityScopeNamespace
     @Namespace private var activityScopeScrollNamespace
-    @State private var selectedTab: AppTab = AppTab.initial
     @State private var activityScope: ActivityScope = .all
     @State private var pendingDeleteProfileID: UUID?
     @State private var hoveredProfileID: UUID?
@@ -137,12 +137,17 @@ struct ContentView: View {
         .onChange(of: languageStore.language) { newLanguage in
             locationRouteStore.language = newLanguage
         }
+        .onChange(of: commandBus.toolsRefreshTick) { _ in
+            if !locationRouteStore.isApplying {
+                locationRouteStore.refresh(showProgress: true, triggerAutoApply: false)
+            }
+        }
         .environmentObject(locationRouteStore)
     }
 
     @ViewBuilder
     private var tabContent: some View {
-        switch selectedTab {
+        switch commandBus.selectedTab {
         case .connection:
             VStack(alignment: .leading, spacing: 14) {
                 connectionCard
@@ -165,7 +170,7 @@ struct ContentView: View {
                     profileBarItems(in: profileBarScrollNamespace)
                 }
                 .padding(3)
-                .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 8, fallbackOpacity: 0.055)
+                .appGlassGroup(cornerRadius: 15, fallbackCornerRadius: 15, fallbackOpacity: 0.055)
                 .animation(.spring(response: 0.32, dampingFraction: 0.82), value: controller.selectedProfileID)
             }
             Spacer(minLength: 0)
@@ -186,7 +191,7 @@ struct ContentView: View {
     private var profileBarGroup: some View {
         profileBarItems(in: profileBarNamespace)
             .padding(3)
-            .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 8, fallbackOpacity: 0.055)
+            .appGlassGroup(cornerRadius: 15, fallbackCornerRadius: 15, fallbackOpacity: 0.055)
             .animation(.spring(response: 0.32, dampingFraction: 0.82), value: controller.selectedProfileID)
     }
 
@@ -196,7 +201,7 @@ struct ContentView: View {
                 let isSelected = controller.selectedProfileID == profile.id
                 let canDelete = controller.canDeleteProfile(profile.id)
                 let showClose = canDelete && hoveredProfileID == profile.id
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     ZStack {
                         if showClose {
                             Button {
@@ -205,7 +210,7 @@ struct ContentView: View {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8.5, weight: .bold))
                                     .foregroundStyle(hoveredCloseProfileID == profile.id ? destructiveRed : Color.secondary)
-                                    .frame(width: 15, height: 15)
+                                    .frame(width: 16, height: 16)
                                     .background(
                                         Circle().fill(
                                             hoveredCloseProfileID == profile.id
@@ -235,7 +240,7 @@ struct ContentView: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .frame(width: 15, height: 15)
+                    .frame(width: 16, height: 16)
 
                     Button {
                         controller.selectProfile(profile.id)
@@ -243,15 +248,16 @@ struct ContentView: View {
                         Text(profile.name.isEmpty ? language.localized("routes.unnamed") : profile.name)
                             .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
-                            .padding(.vertical, 5)
+                            .frame(maxHeight: .infinity)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .focusable(false)
                     .disabled(!controller.canModifyProfiles && !isSelected)
                 }
-                .padding(.leading, 8)
-                .padding(.trailing, 11)
+                .frame(height: 24)
+                .padding(.leading, 4)
+                .padding(.trailing, 10)
                 .foregroundStyle(appGlassTabForeground(
                     selected: isSelected,
                     unselected: Color.secondary,
@@ -262,9 +268,10 @@ struct ContentView: View {
                         selected: isSelected,
                         namespace: namespace,
                         id: "profile-tab",
-                        cornerRadius: appInnerPillRadius(glassOuter: 16, padding: 3, legacyRadius: 6),
+                        cornerRadius: appInnerPillRadius(glassOuter: 15, padding: 3, legacyRadius: 6),
                         legacyFill: appAccent.opacity(0.12),
-                        legacyRadius: 6
+                        legacyRadius: 6,
+                        capsule: true
                     )
                 }
                 .contentShape(Capsule())
@@ -309,7 +316,7 @@ struct ContentView: View {
         HStack(spacing: 4) {
             ForEach(AppTab.allCases) { tab in
                 Button {
-                    selectedTab = tab
+                    commandBus.selectedTab = tab
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: tab.systemImage)
@@ -323,13 +330,13 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .focusable(false)
                 .foregroundStyle(appGlassTabForeground(
-                    selected: selectedTab == tab,
+                    selected: commandBus.selectedTab == tab,
                     unselected: Color.primary,
                     legacySelected: .white
                 ))
                 .background {
                     GlassTabSelectionBackground(
-                        selected: selectedTab == tab,
+                        selected: commandBus.selectedTab == tab,
                         namespace: mainTabNamespace,
                         id: "main-tab",
                         cornerRadius: appInnerPillRadius(glassOuter: 20, padding: 4, legacyRadius: 8),
@@ -341,7 +348,7 @@ struct ContentView: View {
         }
         .padding(4)
         .appGlassGroup(cornerRadius: 20, fallbackCornerRadius: 11, fallbackOpacity: 0.07, prominence: .primary)
-        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: selectedTab)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: commandBus.selectedTab)
     }
 
     private var header: some View {
@@ -911,6 +918,7 @@ struct ContentView: View {
 private struct ToolsView: View {
     @EnvironmentObject private var controller: PortalController
     @EnvironmentObject private var languageStore: LanguageStore
+    @EnvironmentObject private var commandBus: AppCommandBus
     @State private var isWorking = false
     @State private var statusMessage: LocalizedMessage?
     @State private var statusIsError = false
@@ -932,6 +940,11 @@ private struct ToolsView: View {
             // Never block the first Tools frame with synchronous process
             // probes. Scan only after Tools is visible, off the main thread.
             scanStockStatus()
+        }
+        .onChange(of: commandBus.toolsRefreshTick) { _ in
+            if !isScanning && !isWorking {
+                scanStockStatus()
+            }
         }
         .alert(language.localized("ui.uninstall_stock_inodeclient"), isPresented: $showStockUninstallConfirm) {
             Button(language.localized("ui.uninstall"), role: .destructive) { performStockUninstall() }
@@ -1242,6 +1255,16 @@ private struct ModernSettingsButton: View {
         .controlSize(.regular)
         .help(language.localized("header.settings.help"))
         .accessibilityLabel(language.localized("header.settings.accessibility"))
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["INODE_SNAPSHOT_OPEN_SETTINGS"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openSettings()
+                }
+            }
+            #endif
+        }
     }
 }
 

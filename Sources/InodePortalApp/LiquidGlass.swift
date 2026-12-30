@@ -217,7 +217,7 @@ struct GlassTabSelectionBackground: View {
                     ? AnyShape(Capsule(style: .continuous))
                     : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 Color.clear
-                    .glassEffect(.regular.tint(appAccent.opacity(0.38)).interactive(), in: shape)
+                    .glassEffect(.regular.tint(appAccent.opacity(0.42)).interactive(), in: shape)
                     .matchedGeometryEffect(id: id, in: namespace)
             }
         } else if capsule {
