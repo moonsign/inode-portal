@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "InodePortal",
+    defaultLocalization: "en",
     platforms: [.macOS(.v13)],
     products: [
         .library(name: "InodePortalCore", targets: ["InodePortalCore"]),
@@ -12,7 +13,11 @@ let package = Package(
     targets: [
         .target(name: "InodePortalCore"),
         .executableTarget(name: "inode-portal-probe", dependencies: ["InodePortalCore"]),
-        .executableTarget(name: "InodePortalApp", dependencies: ["InodePortalCore"]),
+        .executableTarget(
+            name: "InodePortalApp",
+            dependencies: ["InodePortalCore"],
+            resources: [.process("Resources")]
+        ),
         .testTarget(name: "InodePortalCoreTests", dependencies: ["InodePortalCore"]),
     ]
 )

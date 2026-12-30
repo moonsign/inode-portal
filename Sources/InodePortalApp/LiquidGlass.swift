@@ -29,31 +29,96 @@ extension View {
     @ViewBuilder
     func appGlassGroup(cornerRadius: CGFloat,
                        fallbackCornerRadius: CGFloat,
-                       fallbackOpacity: Double) -> some View {
+                       fallbackOpacity: Double,
+                       prominence: AppGlassGroupProminence = .nested) -> some View {
+        modifier(
+            AppGlassGroupModifier(
+                cornerRadius: cornerRadius,
+                fallbackCornerRadius: fallbackCornerRadius,
+                fallbackOpacity: fallbackOpacity,
+                prominence: prominence
+            )
+        )
+    }
+
+}
+
+enum AppGlassGroupProminence {
+    /// Primary top-level navigation track sitting on the window backdrop.
+    case primary
+    /// Secondary segmented/profile control nested inside a frosted card.
+    case nested
+}
+
+private struct AppGlassGroupModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let cornerRadius: CGFloat
+    let fallbackCornerRadius: CGFloat
+    let fallbackOpacity: Double
+    let prominence: AppGlassGroupProminence
+
+    private var lightBackingOpacity: Double {
+        switch prominence {
+        case .primary: return 0.84
+        case .nested: return 0.72
+        }
+    }
+
+    private var darkBackingOpacity: Double {
+        switch prominence {
+        case .primary: return 0.035
+        case .nested: return 0.025
+        }
+    }
+
+    private var borderOpacity: Double {
+        switch (colorScheme, prominence) {
+        case (.dark, .primary): return 0.16
+        case (.dark, .nested): return 0.13
+        case (_, .primary): return 0.10
+        case (_, .nested): return 0.085
+        }
+    }
+
+    private var shadowOpacity: Double {
+        switch (colorScheme, prominence) {
+        case (.dark, .primary): return 0.28
+        case (.dark, .nested): return 0.20
+        case (_, .primary): return 0.07
+        case (_, .nested): return 0.045
+        }
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            self.background {
-                shape
-                    .fill(Color.clear)
-                    .glassEffect(.regular, in: shape)
-                    .clipShape(shape)
-            }
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            let backing = colorScheme == .dark
+                ? Color.white.opacity(darkBackingOpacity)
+                : Color.white.opacity(lightBackingOpacity)
+            content
+                .background {
+                    shape
+                        .fill(backing)
+                        .glassEffect(.regular, in: shape)
+                        .clipShape(shape)
+                }
+                .overlay(shape.strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 1))
+                .shadow(color: Color.black.opacity(shadowOpacity), radius: prominence == .primary ? 4 : 2.5, x: 0, y: 1)
         } else {
-            self.background(
+            content.background(
                 RoundedRectangle(cornerRadius: fallbackCornerRadius, style: .continuous)
                     .fill(Color.primary.opacity(fallbackOpacity))
             )
         }
         #else
-        self.background(
+        content.background(
             RoundedRectangle(cornerRadius: fallbackCornerRadius, style: .continuous)
                 .fill(Color.primary.opacity(fallbackOpacity))
         )
         #endif
     }
-
 }
 
 /// Colored glass buttons lose their color when disabled and fall back to a

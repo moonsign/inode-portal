@@ -43,10 +43,7 @@ private enum RouteBiometricGate {
         } else {
             let detail = authError?.localizedDescription ?? "not available"
             DispatchQueue.main.async {
-                completion(false, LocalizedMessage(
-                    "Touch ID or device authentication is unavailable: \(detail)",
-                    "触控 ID 或设备认证不可用：\(detail)"
-                ))
+                completion(false, LocalizedMessage(key: "routes.touch_id_or_device_authentication", .string(String(describing: detail))))
             }
             return
         }
@@ -59,32 +56,17 @@ private enum RouteBiometricGate {
                 if let laError = error as? LAError {
                     switch laError.code {
                     case .userCancel, .systemCancel, .appCancel:
-                        completion(false, LocalizedMessage(
-                            "Touch ID was cancelled; routes were not applied.",
-                            "触控 ID 已取消；未应用路由。"
-                        ))
+                        completion(false, LocalizedMessage(key: "routes.touch_id_was_cancelled_routes"))
                     case .authenticationFailed:
-                        completion(false, LocalizedMessage(
-                            "Touch ID authentication failed; routes were not applied.",
-                            "触控 ID 认证失败；未应用路由。"
-                        ))
+                        completion(false, LocalizedMessage(key: "routes.touch_id_authentication_failed_routes"))
                     case .biometryNotAvailable, .biometryNotEnrolled, .biometryLockout, .passcodeNotSet:
-                        completion(false, LocalizedMessage(
-                            "Touch ID is unavailable or locked; routes were not applied.",
-                            "触控 ID 不可用或已锁定；未应用路由。"
-                        ))
+                        completion(false, LocalizedMessage(key: "routes.touch_id_is_unavailable_or"))
                     default:
-                        completion(false, LocalizedMessage(
-                            "Authentication failed: \(laError.localizedDescription)",
-                            "认证失败：\(laError.localizedDescription)"
-                        ))
+                        completion(false, LocalizedMessage(key: "routes.authentication_failed", .string(String(describing: laError.localizedDescription))))
                     }
                 } else {
                     let detail = error?.localizedDescription ?? "unknown error"
-                    completion(false, LocalizedMessage(
-                        "Authentication failed: \(detail)",
-                        "认证失败：\(detail)"
-                    ))
+                    completion(false, LocalizedMessage(key: "routes.authentication_failed", .string(String(describing: detail))))
                 }
             }
         }
@@ -388,37 +370,25 @@ final class LocationRouteStore: ObservableObject {
         isApplying = true
         statusIsError = false
         authorizationStage = .biometric
-        statusMessage = LocalizedMessage("Waiting for Touch ID…", "正在等待触控 ID…")
+        statusMessage = LocalizedMessage(key: "routes.waiting_for_touch_id")
         let names = plan.matchedProfileIDs.joined(separator: " + ")
-        let reason = language.text("Apply network routes for \(names)", "为 \(names) 应用网络路由")
+        let reason = language.localized("routes.apply_network_routes_for", String(describing: names))
         RouteBiometricGate.authorize(reason: reason) { [weak self] authorized, failure in
             guard let self else { return }
             guard authorized else {
-                self.finishApplyFailure(failure ?? LocalizedMessage(
-                    "Authentication failed; routes were not applied.",
-                    "认证失败；未应用路由。"
-                ), automatic: automatic)
+                self.finishApplyFailure(failure ?? LocalizedMessage(key: "routes.authentication_failed_routes_were_not"), automatic: automatic)
                 return
             }
             if automatic && !self.autoApplyEnabled {
-                self.finishApplyFailure(LocalizedMessage(
-                    "Auto apply was turned off; routes were not applied.",
-                    "自动应用已关闭；未应用路由。"
-                ), automatic: automatic)
+                self.finishApplyFailure(LocalizedMessage(key: "routes.auto_apply_was_turned_off"), automatic: automatic)
                 return
             }
             if self.config.locations.isEmpty || self.plan != plan {
-                self.finishApplyFailure(LocalizedMessage(
-                    "Network or route rules changed during authentication; routes were not applied.",
-                    "认证期间网络或路由规则已变化；未应用路由。"
-                ), automatic: automatic)
+                self.finishApplyFailure(LocalizedMessage(key: "routes.network_or_route_rules_changed"), automatic: automatic)
                 return
             }
             self.authorizationStage = .administrator
-            self.statusMessage = LocalizedMessage(
-                "Applying routes with administrator privileges…",
-                "正在以管理员权限应用路由…"
-            )
+            self.statusMessage = LocalizedMessage(key: "routes.applying_routes_with_administrator_privileges")
             self.executePrivileged(plan: plan, automatic: automatic)
         }
     }
@@ -453,10 +423,7 @@ final class LocationRouteStore: ObservableObject {
                 commands.append(RouteAdministratorCommand(arguments: add, ignoreFailure: false))
             }
         } catch {
-            finishApplyFailure(LocalizedMessage(
-                "The generated route plan was invalid: \(error.localizedDescription)",
-                "生成的路由计划无效：\(error.localizedDescription)"
-            ), automatic: automatic)
+            finishApplyFailure(LocalizedMessage(key: "routes.the_generated_route_plan_was", .string(String(describing: error.localizedDescription))), automatic: automatic)
             return
         }
         RouteAdministrator.shared.executeBatch(commands: commands) { [weak self] result in
@@ -476,20 +443,14 @@ final class LocationRouteStore: ObservableObject {
                 )
                 self.saveLastApplied()
                 self.lastAutoAttemptSignature = nil
-                self.statusMessage = LocalizedMessage(
-                    "Applied \(plan.routes.count) route(s) for \(names).",
-                    "已为 \(names) 应用 \(plan.routes.count) 条路由。"
-                )
-                self.log(LocalizedMessage(
-                    "Auto routes: applied \(plan.routes.count) route(s) for \(names).",
-                    "自动路由：已为 \(names) 应用 \(plan.routes.count) 条路由。"
-                ))
+                self.statusMessage = LocalizedMessage(key: "routes.applied_route_s_for", .string(String(describing: plan.routes.count)), .string(String(describing: names)))
+                self.log(LocalizedMessage(key: "routes.auto_routes_applied_route_s", .string(String(describing: plan.routes.count)), .string(String(describing: names))))
                 self.refresh(triggerAutoApply: false)
             case .failure(let failure):
-                self.finishApplyFailure(LocalizedMessage(
-                    "Applying routes failed: \(failure.message.english)",
-                    "应用路由失败：\(failure.message.chinese)"
-                ), automatic: automatic)
+                self.finishApplyFailure(
+                    LocalizedMessage(key: "routes.apply.failed", .message(failure.message)),
+                    automatic: automatic
+                )
             }
         }
     }
@@ -499,10 +460,8 @@ final class LocationRouteStore: ObservableObject {
         authorizationStage = nil
         statusIsError = true
         statusMessage = message
-        log(LocalizedMessage(
-            automatic ? "Auto routes: \(message.english)" : "Routes (manual apply): \(message.english)",
-            automatic ? "自动路由：\(message.chinese)" : "路由（手动应用）：\(message.chinese)"
-        ))
+        let key = automatic ? "routes.log.auto_prefix" : "routes.log.manual_prefix"
+        log(LocalizedMessage(key: key, .message(message)))
     }
 
     private func saveLastApplied() {
@@ -534,14 +493,8 @@ final class LocationRouteStore: ObservableObject {
             saveLastApplied()
             lastAutoAttemptSignature = nil
             statusIsError = false
-            statusMessage = LocalizedMessage(
-                "Saved \(validated.locations.count) route locations.",
-                "已保存 \(validated.locations.count) 个路由位置。"
-            )
-            log(LocalizedMessage(
-                "Auto routes: saved \(validated.locations.count) locations from the editor.",
-                "自动路由：已通过编辑器保存 \(validated.locations.count) 个位置。"
-            ))
+            statusMessage = LocalizedMessage(key: "routes.saved_route_locations", .string(String(describing: validated.locations.count)))
+            log(LocalizedMessage(key: "routes.auto_routes_saved_locations_from", .string(String(describing: validated.locations.count))))
             refresh(triggerAutoApply: false)
             return nil
         } catch {
@@ -554,21 +507,12 @@ final class LocationRouteStore: ObservableObject {
             let data = try config.encodedJSON()
             try data.write(to: url, options: .atomic)
             statusIsError = false
-            statusMessage = LocalizedMessage(
-                "Exported \(config.locations.count) locations to \(url.lastPathComponent).",
-                "已导出 \(config.locations.count) 个位置到 \(url.lastPathComponent)。"
-            )
-            log(LocalizedMessage(
-                "Auto routes: exported config to \(url.lastPathComponent).",
-                "自动路由：已导出配置到 \(url.lastPathComponent)。"
-            ))
+            statusMessage = LocalizedMessage(key: "routes.exported_locations_to", .string(String(describing: config.locations.count)), .string(String(describing: url.lastPathComponent)))
+            log(LocalizedMessage(key: "routes.auto_routes_exported_config_to", .string(String(describing: url.lastPathComponent))))
         } catch {
             let message = configError(error)
             statusIsError = true
-            statusMessage = LocalizedMessage(
-                "Export failed: \(message.english)",
-                "导出失败：\(message.chinese)"
-            )
+            statusMessage = LocalizedMessage(key: "routes.export.failed", .message(message))
         }
     }
 
@@ -591,26 +535,14 @@ final class LocationRouteStore: ObservableObject {
             saveLastApplied()
             lastAutoAttemptSignature = nil
             statusIsError = false
-            statusMessage = LocalizedMessage(
-                "Imported \(loaded.locations.count) locations from \(url.lastPathComponent).",
-                "已从 \(url.lastPathComponent) 导入 \(loaded.locations.count) 个位置。"
-            )
-            log(LocalizedMessage(
-                "Auto routes: imported config from \(url.lastPathComponent).",
-                "自动路由：已从 \(url.lastPathComponent) 导入配置。"
-            ))
+            statusMessage = LocalizedMessage(key: "routes.imported_locations_from", .string(String(describing: loaded.locations.count)), .string(String(describing: url.lastPathComponent)))
+            log(LocalizedMessage(key: "routes.auto_routes_imported_config_from", .string(String(describing: url.lastPathComponent))))
             refresh(triggerAutoApply: true)
         } catch {
             let message = configError(error)
             statusIsError = true
-            statusMessage = LocalizedMessage(
-                "Import failed: \(message.english)",
-                "导入失败：\(message.chinese)"
-            )
-            log(LocalizedMessage(
-                "Auto routes: import failed: \(message.english)",
-                "自动路由：导入失败：\(message.chinese)"
-            ))
+            statusMessage = LocalizedMessage(key: "routes.import.failed", .message(message))
+            log(LocalizedMessage(key: "routes.log.import_failed", .message(message)))
         }
     }
 
@@ -621,44 +553,36 @@ final class LocationRouteStore: ObservableObject {
         if let importError = error as? RouteConfigImportError {
             switch importError {
             case .fileTooLarge:
-                return LocalizedMessage(
-                    importError.description,
-                    "路由配置文件过大（最大 2 MB）。"
-                )
+                return LocalizedMessage(key: "routes.error.file_too_large")
             }
         }
         if error is DecodingError {
-            return LocalizedMessage(
-                "The file is not a valid route configuration JSON.",
-                "该文件不是有效的路由配置 JSON。"
-            )
+            return LocalizedMessage(key: "routes.error.invalid_json")
         }
-        return LocalizedMessage(error.localizedDescription, error.localizedDescription)
+        return .verbatim(error.localizedDescription)
     }
 
     private func localizedConfigError(_ error: LocationRouteConfigError) -> LocalizedMessage {
-        let chinese: String
         switch error {
         case .unsupportedVersion(let version):
-            chinese = "不支持的路由配置版本 \(version)；仅支持版本 \(LocationRouteConfig.currentVersion)。"
+            return LocalizedMessage(key: "routes.error.unsupported_version", .int(version), .int(LocationRouteConfig.currentVersion))
         case .emptyLocations:
-            chinese = "路由配置中不包含任何位置。"
+            return LocalizedMessage(key: "routes.error.empty_locations")
         case .emptyLocationID:
-            chinese = "存在名称/ID 为空的位置条目。"
+            return LocalizedMessage(key: "routes.error.empty_location_id")
         case .duplicateLocationID(let id):
-            chinese = "位置 ID “\(id)” 重复出现。"
+            return LocalizedMessage(key: "routes.error.duplicate_location_id", .string(id))
         case .emptyMatch(let id):
-            chinese = "位置 “\(id)” 未配置匹配前缀。"
+            return LocalizedMessage(key: "routes.error.empty_match", .string(id))
         case .invalidMatchPattern(let location, let pattern):
-            chinese = "位置 “\(location)” 包含无效的 IPv4 匹配前缀 “\(pattern)”。"
+            return LocalizedMessage(key: "routes.error.invalid_match_pattern", .string(location), .string(pattern))
         case .emptyRoutes(let id):
-            chinese = "位置 “\(id)” 未配置目标网段。"
+            return LocalizedMessage(key: "routes.error.empty_routes", .string(id))
         case .invalidRoute(let location, let route):
-            chinese = "位置 “\(location)” 包含无效的 IPv4 目标网段 “\(route)”。"
+            return LocalizedMessage(key: "routes.error.invalid_route", .string(location), .string(route))
         case .invalidGateway(let location, let gateway):
-            chinese = "位置 “\(location)” 包含无效的网关 “\(gateway)”。"
+            return LocalizedMessage(key: "routes.error.invalid_gateway", .string(location), .string(gateway))
         }
-        return LocalizedMessage(error.description, chinese)
     }
 }
 
@@ -670,8 +594,8 @@ enum RouteToolsTab: String, CaseIterable, Identifiable {
 
     func title(_ language: AppLanguage) -> String {
         switch self {
-        case .autoRoutes: return language.text("Auto Routes", "自动路由")
-        case .routeTable: return language.text("Route Table", "路由表")
+        case .autoRoutes: return language.localized("routes.auto_routes")
+        case .routeTable: return language.localized("routes.route_table")
         }
     }
 
@@ -703,7 +627,7 @@ struct RouteToolsView: View {
         Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    sectionTitle(language.text("ROUTES", "路由"), systemImage: "arrow.triangle.branch")
+                    sectionTitle(language.localized("routes.routes"), systemImage: "arrow.triangle.branch")
                     Spacer()
                     HStack(spacing: 2) {
                         ForEach(RouteToolsTab.allCases) { tab in
@@ -792,21 +716,18 @@ struct AutoRoutesView: View {
                         Image(systemName: "location.slash")
                             .foregroundStyle(.secondary)
                         if store.config.locations.isEmpty {
-                            Text(language.text("No route locations configured", "未配置路由位置"))
+                            Text(language.localized("routes.no_route_locations_configured"))
                                 .font(.system(size: 12, weight: .semibold))
-                            Text(language.text(
-                                "Use Edit… or Import… to add route rules.",
-                                "使用“编辑…”或“导入…”添加路由规则。"
-                            ))
+                            Text(language.localized("routes.use_edit_or_import_to"))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         } else {
-                            Text(language.text("No matching location", "未匹配到位置"))
+                            Text(language.localized("routes.no_matching_location"))
                                 .font(.system(size: 12, weight: .semibold))
-                            Text(language.text(
-                                "Waiting for one of: \(store.config.locations.map(\.id).joined(separator: ", "))",
-                                "等待以下网段之一：\(store.config.locations.map(\.id).joined(separator: ", "))"
+                            Text(language.localized(
+                                "routes.waiting_for_one_of",
+                                store.config.locations.map(\.id).joined(separator: language.localized("common.list_separator"))
                             ))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -842,21 +763,15 @@ struct AutoRoutesView: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 5) {
                 Toggle(isOn: $store.autoApplyEnabled) {
-                    Text(language.text("Auto apply", "自动应用"))
+                    Text(language.localized("routes.auto_apply"))
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .disabled(!store.canToggleAutoApply)
                 .help(store.canToggleAutoApply
-                      ? language.text(
-                            "Apply matching route rules automatically after Touch ID",
-                            "通过触控 ID 后自动应用匹配的路由规则"
-                        )
-                      : language.text(
-                            "Add or import a route rule that matches this network first",
-                            "请先添加或导入一条匹配当前网络的路由规则"
-                        ))
+                      ? language.localized("routes.apply_matching_route_rules_automatically")
+                      : language.localized("routes.add_or_import_a_route"))
                 Text(statusBadgeText)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(statusBadgeColor)
@@ -868,43 +783,34 @@ struct AutoRoutesView: View {
     private var statusBadgeText: String {
         if store.isApplying {
             switch store.authorizationStage {
-            case .biometric: return language.text("Waiting for Touch ID…", "等待触控 ID…")
-            case .administrator: return language.text("Waiting for administrator…", "等待管理员授权…")
-            case .none: return language.text("Applying…", "应用中…")
+            case .biometric: return language.localized("routes.waiting_for_touch_id_2")
+            case .administrator: return language.localized("routes.waiting_for_administrator")
+            case .none: return language.localized("routes.applying")
             }
         }
         if store.plan.isEmpty {
             if let last = store.lastApplied {
-                return language.text(
-                    "Last auto-applied: \(last.profileIDs.joined(separator: " + ")) · \(timeString(last.timestamp))",
-                    "上次自动应用：\(last.profileIDs.joined(separator: " + ")) · \(timeString(last.timestamp))"
-                )
+                return language.localized("routes.last_auto_applied", String(describing: last.profileIDs.joined(separator: " + ")), String(describing: timeString(last.timestamp)))
             }
             if store.config.locations.isEmpty {
-                return language.text("No rules configured", "未配置规则")
+                return language.localized("routes.no_rules_configured")
             }
-            return language.text("Detected automatically from IPv4", "根据 IPv4 自动检测")
+            return language.localized("routes.detected_automatically_from_ipv4")
         }
         if store.isPlanSatisfied {
             if let last = store.lastApplied,
                last.profileIDs == store.plan.matchedProfileIDs {
-                return language.text(
-                    "Applied: \(last.profileIDs.joined(separator: " + ")) · \(timeString(last.timestamp))",
-                    "已应用：\(last.profileIDs.joined(separator: " + ")) · \(timeString(last.timestamp))"
-                )
+                return language.localized("routes.applied", String(describing: last.profileIDs.joined(separator: " + ")), String(describing: timeString(last.timestamp)))
             }
-            return language.text(
-                "Applied: \(store.plan.matchedProfileIDs.joined(separator: " + "))",
-                "已应用：\(store.plan.matchedProfileIDs.joined(separator: " + "))"
-            )
+            return language.localized("routes.applied_2", String(describing: store.plan.matchedProfileIDs.joined(separator: " + ")))
         }
         if store.lastApplied != nil {
-            return language.text("Network changed — re-apply needed", "网络已变化 — 需要重新应用")
+            return language.localized("routes.network_changed_re_apply_needed")
         }
         if store.autoApplyEnabled {
-            return language.text("Not applied · Touch ID required", "未应用 · 需要触控 ID")
+            return language.localized("routes.not_applied_touch_id_required")
         }
-        return language.text("Not applied · Use Apply Now", "未应用 · 点击立即应用")
+        return language.localized("routes.not_applied_use_apply_now")
     }
 
     private var statusBadgeColor: Color {
@@ -925,32 +831,20 @@ struct AutoRoutesView: View {
                             .font(.system(size: 20))
                             .foregroundStyle(.secondary)
                         if store.config.locations.isEmpty {
-                            Text(language.text(
-                                "No auto route locations yet.",
-                                "还没有自动路由位置。"
-                            ))
+                            Text(language.localized("routes.no_auto_route_locations_yet"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
-                            Text(language.text(
-                                "Use Edit… to add a location or Import… a JSON config. Nothing is applied without rules.",
-                                "使用“编辑…”添加位置，或“导入…”JSON 配置；没有规则时不会应用任何路由。"
-                            ))
+                            Text(language.localized("routes.use_edit_to_add_a"))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                         } else {
-                            Text(language.text(
-                                "No local IPv4 address matches the configured locations.",
-                                "没有本地 IPv4 地址匹配已配置的位置。"
-                            ))
+                            Text(language.localized("routes.no_local_ipv4_address_matches"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
-                            Text(language.text(
-                                "Import a route config or connect to a listed network. Matching runs automatically on network changes.",
-                                "导入路由配置或连接到列表中的网络；网络变化时会自动重新匹配。"
-                            ))
+                            Text(language.localized("routes.import_a_route_config_or"))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -979,10 +873,10 @@ struct AutoRoutesView: View {
     private var planHeader: some View {
         HStack(spacing: 8) {
             Color.clear.frame(width: 18, height: 1)
-            planCell(language.text("Destination", "目标"), width: 145, alignment: .leading)
-            planCell(language.text("Gateway", "网关"), width: 145, alignment: .leading)
-            planCell(language.text("Applied by", "应用位置"), width: 95, alignment: .leading)
-            planCell(language.text("Status", "状态"), width: 56, alignment: .leading)
+            planCell(language.localized("routes.destination"), width: 145, alignment: .leading)
+            planCell(language.localized("routes.gateway"), width: 145, alignment: .leading)
+            planCell(language.localized("routes.applied_by"), width: 95, alignment: .leading)
+            planCell(language.localized("routes.status"), width: 56, alignment: .leading)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 7)
@@ -1020,7 +914,7 @@ struct AutoRoutesView: View {
             }
             .frame(width: 95, alignment: .leading)
             .foregroundStyle(route.isOverridden ? Color.orange : Color.primary.opacity(0.88))
-            Text(present ? language.text("Active", "生效") : (pending ? "…" : language.text("Pending", "待应用")))
+            Text(present ? language.localized("routes.active") : (pending ? "…" : language.localized("routes.pending")))
                 .frame(width: 56, alignment: .leading)
                 .foregroundStyle(present ? onlineGreen : (pending ? Color.secondary : Color.orange))
         }
@@ -1039,33 +933,21 @@ struct AutoRoutesView: View {
 
     private func routeHelp(_ route: PlannedLocationRoute) -> String {
         if route.isOverridden {
-            return language.text(
-                "Matched by \(route.appliedByProfileIDs.joined(separator: " → ")); later location wins.",
-                "匹配位置：\(route.appliedByProfileIDs.joined(separator: " → "))；靠后的位置优先生效。"
-            )
+            return language.localized("routes.matched_by_later_location_wins", String(describing: route.appliedByProfileIDs.joined(separator: " → ")))
         }
-        return language.text(
-            "Matched by \(route.appliedByProfileIDs.joined(separator: " → ")).",
-            "由 \(route.appliedByProfileIDs.joined(separator: " → ")) 匹配。"
-        )
+        return language.localized("routes.matched_by", String(describing: route.appliedByProfileIDs.joined(separator: " → ")))
     }
 
     @ViewBuilder
     private var appliedStatusRow: some View {
         if !store.plan.isEmpty {
             HStack(spacing: 6) {
-                Text(language.text(
-                    "\(store.plan.routes.count) routes · config v\(store.config.version) · \(store.config.locations.count) locations",
-                    "\(store.plan.routes.count) 条路由 · 配置 v\(store.config.version) · \(store.config.locations.count) 个位置"
-                ))
+                Text(language.localized("routes.routes_config_v_locations", String(describing: store.plan.routes.count), String(describing: store.config.version), String(describing: store.config.locations.count)))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if !store.localAddresses.isEmpty {
-                    Text(language.text(
-                        "\(store.localAddresses.count) local IPv4",
-                        "\(store.localAddresses.count) 个本地 IPv4"
-                    ))
+                    Text(language.localized("routes.local_ipv4", String(describing: store.localAddresses.count)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1078,7 +960,7 @@ struct AutoRoutesView: View {
             Button {
                 store.refresh(showProgress: true, triggerAutoApply: false)
             } label: {
-                Label(language.text("Refresh", "刷新"), systemImage: "arrow.clockwise")
+                Label(language.localized("routes.refresh"), systemImage: "arrow.clockwise")
             }
             .appSecondaryButton()
             .controlSize(.small)
@@ -1089,44 +971,41 @@ struct AutoRoutesView: View {
             Button {
                 importConfig()
             } label: {
-                Label(language.text("Import…", "导入…"), systemImage: "square.and.arrow.down")
+                Label(language.localized("routes.import"), systemImage: "square.and.arrow.down")
             }
             .appSecondaryButton()
             .controlSize(.small)
             .disabled(store.isApplying)
-            .help(language.text("Import route config JSON", "导入 JSON 路由配置"))
+            .help(language.localized("routes.import_route_config_json"))
             Button {
                 exportConfig()
             } label: {
-                Label(language.text("Export…", "导出…"), systemImage: "square.and.arrow.up")
+                Label(language.localized("routes.export"), systemImage: "square.and.arrow.up")
             }
             .appSecondaryButton()
             .controlSize(.small)
             .disabled(store.isApplying)
-            .help(language.text("Export route config JSON", "导出 JSON 路由配置"))
+            .help(language.localized("routes.export_route_config_json"))
             Button {
                 showEditor = true
             } label: {
-                Label(language.text("Edit…", "编辑…"), systemImage: "slider.horizontal.3")
+                Label(language.localized("routes.edit"), systemImage: "slider.horizontal.3")
             }
             .appSecondaryButton()
             .controlSize(.small)
             .disabled(store.isApplying)
-            .help(language.text("Edit location entries", "编辑位置条目"))
+            .help(language.localized("routes.edit_location_entries"))
             Spacer()
             Button {
                 store.applyNow()
             } label: {
-                Label(language.text("Apply Now", "立即应用"), systemImage: "touchid")
+                Label(language.localized("routes.apply_now"), systemImage: "touchid")
                     .foregroundStyle(appProminentLabelColor())
             }
             .appProminentButton(tint: appAccent)
             .controlSize(.small)
             .disabled(!store.canApply)
-            .help(language.text(
-                "Authenticate with Touch ID and apply the computed routes",
-                "使用触控 ID 认证并应用计算出的路由"
-            ))
+            .help(language.localized("routes.authenticate_with_touch_id_and"))
         }
     }
 
@@ -1177,23 +1056,17 @@ struct AutoRoutesView: View {
     private var activeStageText: String {
         switch store.authorizationStage {
         case .biometric:
-            return language.text(
-                "Waiting for Touch ID to authorize the route plan…",
-                "正在等待触控 ID 授权应用路由计划…"
-            )
+            return language.localized("routes.waiting_for_touch_id_to")
         case .administrator:
-            return language.text(
-                "Waiting for administrator authorization…",
-                "正在等待管理员授权…"
-            )
+            return language.localized("routes.waiting_for_administrator_authorization")
         case .none:
-            return language.text("Applying routes…", "正在应用路由…")
+            return language.localized("routes.applying_routes")
         }
     }
 
     private func importConfig() {
         let panel = NSOpenPanel()
-        panel.title = language.text("Import route configuration", "导入路由配置")
+        panel.title = language.localized("routes.import_route_configuration")
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -1204,7 +1077,7 @@ struct AutoRoutesView: View {
 
     private func exportConfig() {
         let panel = NSSavePanel()
-        panel.title = language.text("Export route configuration", "导出路由配置")
+        panel.title = language.localized("routes.export_route_configuration")
         panel.nameFieldStringValue = "inode-routes.json"
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
@@ -1259,17 +1132,14 @@ struct AutoRoutesEditorSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "slider.horizontal.3")
                     .foregroundStyle(appAccent)
-                Text(language.text("Edit Auto Routes", "编辑自动路由"))
+                Text(language.localized("routes.edit_auto_routes"))
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
-                Text(language.text("\(locations.count) entries", "\(locations.count) 个条目"))
+                Text(language.localized("routes.entries", String(describing: locations.count)))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Text(language.text(
-                "Entries lower in the list override earlier entries for the same destination. Edits stay in this draft until you save.",
-                "列表靠后的条目会覆盖之前条目的相同目标。保存前修改只保留在草稿中。"
-            ))
+            Text(language.localized("routes.entries_lower_in_the_list"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1300,14 +1170,14 @@ struct AutoRoutesEditorSheet: View {
             }
 
             HStack(spacing: 10) {
-                Button(language.text("Clear All…", "全部清除…")) {
+                Button(language.localized("routes.clear_all")) {
                     showClearConfirm = true
                 }
                 .appSecondaryButton()
                 .controlSize(.small)
                 .disabled(locations.isEmpty)
                 Spacer()
-                Button(language.text("Cancel", "取消")) {
+                Button(language.localized("common.cancel")) {
                     dismiss()
                 }
                 .appSecondaryButton()
@@ -1316,7 +1186,7 @@ struct AutoRoutesEditorSheet: View {
                 Button {
                     save()
                 } label: {
-                    Text(language.text("Save Changes", "保存更改"))
+                    Text(language.localized("routes.save_changes"))
                         .foregroundStyle(appProminentLabelColor())
                 }
                 .appProminentButton(tint: appAccent)
@@ -1326,16 +1196,13 @@ struct AutoRoutesEditorSheet: View {
         }
         .padding(20)
         .frame(width: 660)
-        .alert(language.text("Clear all route locations?", "清除所有路由位置？"), isPresented: $showClearConfirm) {
-            Button(language.text("Clear All", "全部清除"), role: .destructive) {
+        .alert(language.localized("routes.clear_all_route_locations"), isPresented: $showClearConfirm) {
+            Button(language.localized("routes.clear_all_2"), role: .destructive) {
                 clearDraft()
             }
-            Button(language.text("Cancel", "取消"), role: .cancel) { }
+            Button(language.localized("common.cancel"), role: .cancel) { }
         } message: {
-            Text(language.text(
-                "This removes every entry from the draft. Nothing is saved until you click Save Changes.",
-                "这会从草稿中移除所有条目。点击“保存更改”前不会保存。"
-            ))
+            Text(language.localized("routes.this_removes_every_entry_from"))
         }
     }
 
@@ -1347,7 +1214,7 @@ struct AutoRoutesEditorSheet: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text(language.text("Locations", "位置"))
+                Text(language.localized("routes.locations"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1358,7 +1225,7 @@ struct AutoRoutesEditorSheet: View {
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
-                .help(language.text("Add location", "添加位置"))
+                .help(language.localized("routes.add_location"))
                 Button {
                     deleteSelected()
                 } label: {
@@ -1367,7 +1234,7 @@ struct AutoRoutesEditorSheet: View {
                 .buttonStyle(.borderless)
                 .controlSize(.small)
                 .disabled(selectedID == nil)
-                .help(language.text("Remove selected location", "移除所选位置"))
+                .help(language.localized("routes.remove_selected_location"))
             }
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 2) {
@@ -1395,7 +1262,7 @@ struct AutoRoutesEditorSheet: View {
                 .appSecondaryButton()
                 .controlSize(.mini)
                 .disabled(selectedIndex == nil || selectedIndex == 0)
-                .help(language.text("Move earlier", "上移"))
+                .help(language.localized("routes.move_earlier"))
                 Button {
                     moveSelected(1)
                 } label: {
@@ -1404,7 +1271,7 @@ struct AutoRoutesEditorSheet: View {
                 .appSecondaryButton()
                 .controlSize(.mini)
                 .disabled(selectedIndex == nil || selectedIndex == locations.count - 1)
-                .help(language.text("Move later", "下移"))
+                .help(language.localized("routes.move_later"))
                 Spacer()
             }
         }
@@ -1417,11 +1284,11 @@ struct AutoRoutesEditorSheet: View {
             selectedID = location.id
         } label: {
             VStack(alignment: .leading, spacing: 1) {
-                Text(location.name.isEmpty ? language.text("Unnamed", "未命名") : location.name)
+                Text(location.name.isEmpty ? language.localized("routes.unnamed") : location.name)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(selected ? appAccent : Color.primary)
                     .lineLimit(1)
-                Text(location.gateway.isEmpty ? language.text("No gateway", "未设置网关") : location.gateway)
+                Text(location.gateway.isEmpty ? language.localized("routes.no_gateway") : location.gateway)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1446,39 +1313,30 @@ struct AutoRoutesEditorSheet: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(language.text("Location entry", "位置条目"))
+                        Text(language.localized("routes.location_entry"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text(language.text("Position \(index + 1) of \(locations.count)", "第 \(index + 1) 项，共 \(locations.count) 项"))
+                        Text(language.localized("routes.position_of", String(describing: index + 1), String(describing: locations.count)))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    labeledField(language.text("Name / ID", "名称 / ID")) {
+                    labeledField(language.localized("routes.name_id")) {
                         TextField("location1", text: textBinding(\.name))
                             .textFieldStyle(.roundedBorder)
                     }
-                    labeledField(language.text("Match IPv4 prefixes", "匹配 IPv4 前缀"),
-                                 hint: language.text(
-                                    "Comma-separated; include a trailing dot before * (192.0.2.*) to match whole octets—without a dot (192.0.2*) it also matches partial octets like 192.0.20.x.",
-                                    "用逗号分隔；在 * 前加上点号（192.0.2.*）以按整段匹配；不加点号（192.0.2*）会按前缀匹配（如 192.0.20.x）。"
-                                 )) {
+                    labeledField(language.localized("routes.match_ipv4_prefixes"),
+                                 hint: language.localized("routes.comma_separated_include_a_trailing")) {
                         TextField("192.0.2.*, 198.51.100.*", text: textBinding(\.matchText))
                             .textFieldStyle(.roundedBorder)
                     }
-                    labeledField(language.text("Gateway", "网关"),
-                                 hint: language.text(
-                                    "IPv4 gateway, or use {third} for the third octet of the matched local IP.",
-                                    "IPv4 网关，或使用 {third} 代入匹配本地 IP 的第三段。"
-                                 )) {
-                        TextField(language.text("Gateway address or {third} template", "网关地址或 {third} 模板"), text: textBinding(\.gateway))
+                    labeledField(language.localized("routes.gateway"),
+                                 hint: language.localized("routes.ipv4_gateway_or_use_third")) {
+                        TextField(language.localized("routes.gateway_address_or_third_template"), text: textBinding(\.gateway))
                             .textFieldStyle(.roundedBorder)
                     }
-                    labeledField(language.text("Destinations", "目标网段"),
-                                 hint: language.text(
-                                    "One IPv4 CIDR per line; shorthand like 198.51.100/24 is accepted.",
-                                    "每行一个 IPv4 CIDR；支持 198.51.100/24 这类简写。"
-                                 )) {
+                    labeledField(language.localized("routes.destinations"),
+                                 hint: language.localized("routes.one_ipv4_cidr_per_line")) {
                         routesEditor
                     }
                 }
@@ -1492,16 +1350,13 @@ struct AutoRoutesEditorSheet: View {
                 Image(systemName: "mappin.and.ellipse")
                     .font(.system(size: 22))
                     .foregroundStyle(.secondary)
-                Text(language.text("No location selected", "未选择位置"))
+                Text(language.localized("routes.no_location_selected"))
                     .font(.system(size: 12, weight: .semibold))
-                Text(language.text(
-                    "Add a location to define where routes should apply.",
-                    "添加一个位置来定义路由的应用范围。"
-                ))
+                Text(language.localized("routes.add_a_location_to_define"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button(language.text("Add Location", "添加位置")) {
+                Button(language.localized("routes.add_location_2")) {
                     addLocation()
                 }
                 .appSecondaryButton()
@@ -1515,7 +1370,7 @@ struct AutoRoutesEditorSheet: View {
         let binding = textBinding(\.routesText)
         return ZStack(alignment: .topLeading) {
             if binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(language.text("One IPv4 CIDR per line", "每行一个 IPv4 网段"))
+                Text(language.localized("routes.one_ipv4_cidr_per_line_2"))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .padding(.top, 5)

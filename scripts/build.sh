@@ -37,6 +37,13 @@ ICONSET="$ROOT/.build/AppIcon.iconset"
 swift "$ROOT/scripts/make_icon.swift" "$ICONSET" >/dev/null
 iconutil -c icns "$ICONSET" -o "$STAGING/Contents/Resources/AppIcon.icns"
 
+# Copy native macOS .lproj localization bundles into Contents/Resources so
+# Bundle.main resolves Localizable.strings natively (and macOS localizes the
+# system menu bar and Settings -> Language & Region per-app language).
+for lproj in "$ROOT/Sources/InodePortalApp/Resources/"*.lproj; do
+    [ -d "$lproj" ] && cp -R "$lproj" "$STAGING/Contents/Resources/"
+done
+
 xattr -cr "$STAGING" 2>/dev/null || true
 xattr -d com.apple.FinderInfo "$STAGING" 2>/dev/null || true
 # An ad-hoc signature's default designated requirement is its CDHash, which

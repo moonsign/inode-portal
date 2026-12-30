@@ -72,10 +72,10 @@ struct GatewaySummary: Equatable {
 
     func heartbeatDescription(_ language: AppLanguage) -> String {
         guard let interval = heartbeatIntervalMilliseconds, interval > 0 else {
-            return language.text("server-driven (none advertised)", "由服务器决定（未通告）")
+            return language.localized("portal.server_driven_none_advertised")
         }
         let seconds = Int(interval / 1000)
-        return language.text("\(seconds) s", "\(seconds) 秒")
+        return language.localized("portal.s", String(describing: seconds))
     }
 }
 
@@ -168,10 +168,7 @@ fileprivate final class ProfileSessionRuntime {
     var state: PortalConnectionState = .idle
     var gateway: GatewaySummary?
     var lastHeartbeat: Date?
-    var statusMessage = LocalizedMessage(
-        "Ready — enter the connection details and log in.",
-        "已就绪 — 请输入连接信息并登录。"
-    )
+    var statusMessage = LocalizedMessage(key: "portal.ready_enter_the_connection_details")
     var selectedDomain = ""
     var logs: [PortalLogEntry] = []
     var activeHandle: PortalSessionHandle?
@@ -226,7 +223,7 @@ final class PortalController: ObservableObject {
         }
     }
     @Published var state: PortalConnectionState = .idle
-    @Published var statusMessage = LocalizedMessage("Ready — checking the Portal gateway…", "已就绪 — 正在检查 Portal 网关…")
+    @Published var statusMessage = LocalizedMessage(key: "portal.ready_checking_the_portal_gateway")
     @Published var gateway: GatewaySummary?
     @Published var lastHeartbeat: Date?
     @Published var logEntries: [PortalLogEntry] = []
@@ -364,14 +361,8 @@ final class PortalController: ObservableObject {
             self.lastHeartbeat = Date(timeIntervalSince1970: 1_795_000_000)
             let time = AppTimeFormat.mediumTime(Date())
             let primaryStatus = previewAlreadyOnline
-                ? LocalizedMessage(
-                    "Already online — log out to end the existing Portal session, then log in again.",
-                    "账号仍在线 — 请点击“退出登录”结束现有 Portal 会话，然后重新登录。"
-                )
-                : LocalizedMessage(
-                    "Online — last heartbeat acknowledged at \(time). Portal session is active.",
-                    "在线 — 上次心跳确认于 \(time)。Portal 会话保持活跃。"
-                )
+                ? LocalizedMessage(key: "portal.already_online_log_out_to")
+                : LocalizedMessage(key: "portal.online_last_heartbeat_acknowledged_at", .string(String(describing: time)))
             let primary = runtime(for: previewID)
             primary.state = previewAlreadyOnline ? .alreadyOnline : .online
             primary.gateway = previewGateway
@@ -395,30 +386,11 @@ final class PortalController: ObservableObject {
                         domains: previewDomains
                     )
                     secondary.lastHeartbeat = Date(timeIntervalSince1970: 1_795_000_010)
-                    secondary.statusMessage = LocalizedMessage(
-                        "Online — last heartbeat acknowledged at \(time). Portal session is active.",
-                        "在线 — 上次心跳确认于 \(time)。Portal 会话保持活跃。"
-                    )
-                    appendLog(
-                        profileID: previewID,
-                        "Login accepted; session established at 192.0.2.42",
-                        "登录已通过；会话已建立，本地地址 192.0.2.42"
-                    )
-                    appendLog(
-                        profileID: previewID,
-                        "Heartbeat acknowledged (round trip 12 ms, status 1)",
-                        "心跳已确认（往返 12 ms，状态 1）"
-                    )
-                    appendLog(
-                        profileID: second.id,
-                        "Login accepted; session established at 198.51.100.42",
-                        "登录已通过；会话已建立，本地地址 198.51.100.42"
-                    )
-                    appendLog(
-                        profileID: second.id,
-                        "Heartbeat acknowledged (round trip 18 ms, status 1)",
-                        "心跳已确认（往返 18 ms，状态 1）"
-                    )
+                    secondary.statusMessage = LocalizedMessage(key: "portal.online_last_heartbeat_acknowledged_at", .string(String(describing: time)))
+                    appendLog(profileID: previewID, key: "portal.login_accepted_session_established_at")
+                    appendLog(profileID: previewID, key: "portal.heartbeat_acknowledged_round_trip_12")
+                    appendLog(profileID: second.id, key: "portal.login_accepted_session_established_at_2")
+                    appendLog(profileID: second.id, key: "portal.heartbeat_acknowledged_round_trip_18")
                 } else {
                     secondary.state = .idle
                     secondary.gateway = GatewaySummary(
@@ -432,10 +404,7 @@ final class PortalController: ObservableObject {
                         localMAC: "02:00:00:00:00:02",
                         domains: previewDomains
                     )
-                    secondary.statusMessage = LocalizedMessage(
-                        "Ready — enter the connection details and log in.",
-                        "已就绪 — 请输入连接信息并登录。"
-                    )
+                    secondary.statusMessage = LocalizedMessage(key: "portal.ready_enter_the_connection_details")
                 }
             }
             publishAllSessions()
@@ -478,11 +447,7 @@ final class PortalController: ObservableObject {
             switch runtime.state {
             case .online:
                 if let handle = runtime.activeHandle {
-                    appendLog(
-                        profileID: profileID,
-                        "System woke from sleep; verifying Portal session with an immediate heartbeat.",
-                        "系统已从睡眠唤醒；正在立即发送心跳以验证 Portal 会话。"
-                    )
+                    appendLog(profileID: profileID, key: "portal.system_woke_from_sleep_verifying")
                     handle.client.triggerImmediateHeartbeat()
                 }
             case .reconnecting:
@@ -656,15 +621,9 @@ final class PortalController: ObservableObject {
             return nil
         case .failure(let status):
             if status == errSecUserCanceled {
-                return LocalizedMessage(
-                    "Keychain access was cancelled. Click Log in to try again.",
-                    "钥匙串访问已取消。请再次点击登录重试。"
-                )
+                return LocalizedMessage(key: "portal.keychain_access_was_cancelled_click")
             }
-            return LocalizedMessage(
-                "Could not unlock the saved-password vault (Keychain status \(status)).",
-                "无法解锁已保存密码库（钥匙串状态 \(status)）。"
-            )
+            return LocalizedMessage(key: "portal.could_not_unlock_the_saved", .string(String(describing: status)))
         }
     }
 
@@ -1015,10 +974,7 @@ final class PortalController: ObservableObject {
             isLoadingProfile = true
             selectedDomain = ""
             isLoadingProfile = false
-            statusMessage = LocalizedMessage(
-                "Ready — enter the connection details and log in.",
-                "已就绪 — 请输入连接信息并登录。"
-            )
+            statusMessage = LocalizedMessage(key: "portal.ready_enter_the_connection_details")
             return
         }
         let resolvedDomain: String
@@ -1084,17 +1040,21 @@ final class PortalController: ObservableObject {
         })
     }
 
-    private func appendLog(profileID: UUID, _ english: String, _ chinese: String) {
+    private func appendLog(profileID: UUID, _ message: LocalizedMessage) {
         let runtime = runtime(for: profileID)
         let now = Date()
         let entry = PortalLogEntry(timestamp: now,
                                    time: Self.logTimeFormatter.string(from: now),
-                                   message: LocalizedMessage(english, chinese))
+                                   message: message)
         runtime.logs.append(entry)
         if runtime.logs.count > logLimit { runtime.logs.removeFirst(runtime.logs.count - logLimit) }
         if profileID == selectedProfileID {
             logEntries = runtime.logs
         }
+    }
+
+    private func appendLog(profileID: UUID, key: String, _ args: LocalizedArg...) {
+        appendLog(profileID: profileID, LocalizedMessage(key: key, args: args))
     }
 
     private func appendAppLog(_ message: LocalizedMessage) {
@@ -1151,18 +1111,11 @@ final class PortalController: ObservableObject {
               sessions[selectedProfileID]?.gateway == nil else { return }
         let autoConnectDisabled = ProcessInfo.processInfo.environment["INODE_DISABLE_AUTOCONNECT"] == "1"
         if canAutoConnect && !autoConnectDisabled {
-            appendLog(
-                profileID: selectedProfileID,
-                "Auto-connecting with saved credentials for \(username.trimmingCharacters(in: .whitespacesAndNewlines)) @ \(trimmedServer)",
-                "正在使用已保存的凭据自动连接：\(username.trimmingCharacters(in: .whitespacesAndNewlines)) @ \(trimmedServer)"
-            )
+            appendLog(profileID: selectedProfileID, key: "portal.auto_connecting_with_saved_credentials", .string(String(describing: username.trimmingCharacters(in: .whitespacesAndNewlines))), .string(String(describing: trimmedServer)))
             connect()
         } else if trimmedServer.isEmpty {
             if let runtime = sessions[selectedProfileID] {
-                runtime.statusMessage = LocalizedMessage(
-                    "Ready — enter the connection details and log in.",
-                    "已就绪 — 请输入连接信息并登录。"
-                )
+                runtime.statusMessage = LocalizedMessage(key: "portal.ready_enter_the_connection_details")
                 publish(selectedProfileID)
             }
         } else {
@@ -1178,10 +1131,7 @@ final class PortalController: ObservableObject {
               let runtime = sessions[selectedProfileID],
               runtime.state == .idle else { return }
         runtime.state = .probing
-        runtime.statusMessage = LocalizedMessage(
-            "Querying Portal gateway (domain query only)…",
-            "正在查询 Portal 网关（仅域查询）…"
-        )
+        runtime.statusMessage = LocalizedMessage(key: "portal.querying_portal_gateway_domain_query")
         publish(selectedProfileID)
         let portNumber = UInt16(port) ?? 50200
         let profileID = selectedProfileID
@@ -1230,15 +1180,8 @@ final class PortalController: ObservableObject {
                         }
                     }
                     runtime.state = .idle
-                    runtime.statusMessage = LocalizedMessage(
-                        "Gateway reachable at \(summary.address). Enter your account and password.",
-                        "网关 \(summary.address) 可达。请输入账号和密码。"
-                    )
-                    self.appendLog(
-                        profileID: profileID,
-                        "Gateway answered domain query: auth=\(summary.authType), password encoding=\(summary.passwordEncoding)",
-                        "网关已响应域查询：认证=\(summary.authType)，密码编码=\(summary.passwordEncoding)"
-                    )
+                    runtime.statusMessage = LocalizedMessage(key: "portal.gateway_reachable_at_enter_your", .string(String(describing: summary.address)))
+                    self.appendLog(profileID: profileID, key: "portal.gateway_answered_domain_query_auth", .string(String(describing: summary.authType)), .string(String(describing: summary.passwordEncoding)))
                     self.publish(profileID)
                 }
             } catch {
@@ -1250,15 +1193,8 @@ final class PortalController: ObservableObject {
                     runtime.activeHandle = nil
                     runtime.gateway = nil
                     runtime.state = .idle
-                    runtime.statusMessage = LocalizedMessage(
-                        "Could not reach the Portal gateway: \(localized.english)",
-                        "无法连接 Portal 网关：\(localized.chinese)"
-                    )
-                    self.appendLog(
-                        profileID: profileID,
-                        "Gateway probe failed: \(localized.english)",
-                        "网关探测失败：\(localized.chinese)"
-                    )
+                    runtime.statusMessage = LocalizedMessage(key: "portal.error.unreachable", .message(localized))
+                    self.appendLog(profileID: profileID, key: "portal.log.probe_failed", .message(localized))
                     self.publish(profileID)
                 }
             }
@@ -1303,10 +1239,7 @@ final class PortalController: ObservableObject {
                 savedPasswordProfileIDs.remove(selectedProfileID)
                 hasSavedPassword = false
                 if let runtime = sessions[selectedProfileID] {
-                    runtime.statusMessage = LocalizedMessage(
-                        "The saved password is not in the Keychain vault. Enter the password, or uncheck Remember in Keychain and enter it manually.",
-                        "钥匙串密码库中没有此连接的已保存密码。请输入密码，或取消勾选“在钥匙串中记住密码”后手动输入。"
-                    )
+                    runtime.statusMessage = LocalizedMessage(key: "portal.the_saved_password_is_not")
                     publish(selectedProfileID)
                 }
                 return
@@ -1324,15 +1257,8 @@ final class PortalController: ObservableObject {
             context = saved
             runtime.state = .reconnecting
             let attempt = max(1, runtime.reconnectAttempts)
-            runtime.statusMessage = LocalizedMessage(
-                "Reconnecting to \(context.server):\(context.port)… (attempt \(attempt))",
-                "正在重新连接 \(context.server):\(context.port)…（第 \(attempt) 次尝试）"
-            )
-            appendLog(
-                profileID: profileID,
-                "Automatic reconnect attempt \(attempt) for \(context.user) @ \(context.server):\(context.port)",
-                "自动重连第 \(attempt) 次：\(context.user) @ \(context.server):\(context.port)"
-            )
+            runtime.statusMessage = LocalizedMessage(key: "portal.reconnecting_to_attempt", .string(String(describing: context.server)), .string(String(describing: context.port)), .string(String(describing: attempt)))
+            appendLog(profileID: profileID, key: "portal.automatic_reconnect_attempt_for", .string(String(describing: attempt)), .string(String(describing: context.user)), .string(String(describing: context.server)), .string(String(describing: context.port)))
         } else {
             guard runtime.state == .idle else { return }
             guard !isLoginBlockedBySingleSession(for: profileID) else { return }
@@ -1340,21 +1266,18 @@ final class PortalController: ObservableObject {
             let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
             let pass = password
             guard !user.isEmpty, !pass.isEmpty else {
-                runtime.statusMessage = LocalizedMessage("Enter both your account name and password.", "请输入账号和密码。")
+                runtime.statusMessage = LocalizedMessage(key: "portal.enter_both_your_account_name")
                 publish(profileID)
                 return
             }
             guard let portNumber = UInt16(port), portNumber > 0 else {
-                runtime.statusMessage = LocalizedMessage(
-                    "The UDP port must be a number between 1 and 65535.",
-                    "UDP 端口必须是 1 到 65535 之间的数字。"
-                )
+                runtime.statusMessage = LocalizedMessage(key: "portal.the_udp_port_must_be")
                 publish(profileID)
                 return
             }
             let server = trimmedServer
             guard NetworkInfo.parseIPv4(server) != nil else {
-                runtime.statusMessage = LocalizedMessage("The Portal server must be an IPv4 address.", "Portal 服务器必须是 IPv4 地址。")
+                runtime.statusMessage = LocalizedMessage(key: "portal.the_portal_server_must_be")
                 publish(profileID)
                 return
             }
@@ -1371,12 +1294,8 @@ final class PortalController: ObservableObject {
             )
             runtime.context = context
             runtime.state = .connecting
-            runtime.statusMessage = LocalizedMessage("Discovering the Portal gateway…", "正在发现 Portal 网关…")
-            appendLog(
-                profileID: profileID,
-                "Starting Portal session with \(server):\(portNumber) as \(user)",
-                "正在启动 Portal 会话：\(server):\(portNumber)，账号 \(user)"
-            )
+            runtime.statusMessage = LocalizedMessage(key: "portal.discovering_the_portal_gateway")
+            appendLog(profileID: profileID, key: "portal.starting_portal_session_with_as", .string(String(describing: server)), .string(String(describing: portNumber)), .string(String(describing: user)))
         }
         publish(profileID)
 
@@ -1437,15 +1356,8 @@ final class PortalController: ObservableObject {
                             runtime.selectedDomain = summary.domains.first?.id ?? ""
                         }
                     }
-                    runtime.statusMessage = LocalizedMessage(
-                        "Submitting login to \(info.loginEndpoint.address)…",
-                        "正在向 \(info.loginEndpoint.address) 提交登录…"
-                    )
-                    self.appendLog(
-                        profileID: profileID,
-                        "Sending Portal login request (version \(PortalCrypto.clientVersion))",
-                        "正在发送 Portal 登录请求（版本 \(PortalCrypto.clientVersion)）"
-                    )
+                    runtime.statusMessage = LocalizedMessage(key: "portal.submitting_login_to", .string(String(describing: info.loginEndpoint.address)))
+                    self.appendLog(profileID: profileID, key: "portal.sending_portal_login_request_version", .string(String(describing: PortalCrypto.clientVersion)))
                     self.publish(profileID)
                 }
 
@@ -1479,15 +1391,8 @@ final class PortalController: ObservableObject {
                     }
                     runtime.reconnectAttempts = 0
                     runtime.reconnectWorkItem = nil
-                    runtime.statusMessage = LocalizedMessage(
-                        "Online — Portal login accepted. Keeping the session alive with heartbeats.",
-                        "在线 — Portal 登录已通过。正在通过心跳保持会话。"
-                    )
-                    self.appendLog(
-                        profileID: profileID,
-                        "Login accepted; session established at \((client?.localInfo.ip ?? "local"))",
-                        "登录已通过；会话已建立，本地地址 \((client?.localInfo.ip ?? "local"))"
-                    )
+                    runtime.statusMessage = LocalizedMessage(key: "portal.online_portal_login_accepted_keeping")
+                    self.appendLog(profileID: profileID, key: "portal.login_accepted_session_established_at_3", .string(String(describing: (client?.localInfo.ip ?? "local"))))
                     if remember {
                         if self.saveVaultPassword(pass, profileID: profileID) {
                             self.savedPasswordProfileIDs.insert(profileID)
@@ -1496,17 +1401,9 @@ final class PortalController: ObservableObject {
                             // Clean up any legacy per-profile item now in the vault.
                             KeychainStore.deletePassword(server: server, username: user)
                             self.persistProfiles()
-                            self.appendLog(
-                                profileID: profileID,
-                                "Password saved to the encrypted Keychain vault for \(user) @ \(server)",
-                                "已将 \(user) @ \(server) 的密码保存到加密钥匙串密码库"
-                            )
+                            self.appendLog(profileID: profileID, key: "portal.password_saved_to_the_encrypted", .string(String(describing: user)), .string(String(describing: server)))
                         } else {
-                            self.appendLog(
-                                profileID: profileID,
-                                "Could not save the password to the Keychain vault.",
-                                "无法将密码保存到钥匙串密码库。"
-                            )
+                            self.appendLog(profileID: profileID, key: "portal.could_not_save_the_password")
                         }
                     } else {
                         if self.savedPasswordProfileIDs.contains(profileID) || self.vaultLoaded {
@@ -1529,15 +1426,8 @@ final class PortalController: ObservableObject {
                                   runtime.isGenerationCurrent(generation) else { return }
                             runtime.lastHeartbeat = Date()
                             let now = AppTimeFormat.mediumTime(Date())
-                            runtime.statusMessage = LocalizedMessage(
-                                "Online — last heartbeat acknowledged at \(now). Portal session is active.",
-                                "在线 — 上次心跳确认于 \(now)。Portal 会话保持活跃。"
-                            )
-                            self.appendLog(
-                                profileID: profileID,
-                                "Heartbeat acknowledged (round trip \(status.roundTripMilliseconds) ms, status \(status.beatStatus))",
-                                "心跳已确认（往返 \(status.roundTripMilliseconds) ms，状态 \(status.beatStatus)）"
-                            )
+                            runtime.statusMessage = LocalizedMessage(key: "portal.online_last_heartbeat_acknowledged_at", .string(String(describing: now)))
+                            self.appendLog(profileID: profileID, key: "portal.heartbeat_acknowledged_round_trip_ms", .string(String(describing: status.roundTripMilliseconds)), .string(String(describing: status.beatStatus)))
                             self.publish(profileID)
                         }
                     })
@@ -1550,12 +1440,8 @@ final class PortalController: ObservableObject {
                         guard self.sessions[profileID] === runtime,
                               runtime.isGenerationCurrent(generation) else { return }
                         runtime.state = .loggingOut
-                        runtime.statusMessage = LocalizedMessage("Logging out…", "正在退出登录…")
-                        self.appendLog(
-                            profileID: profileID,
-                            "Sending Portal logout request",
-                            "正在发送 Portal 注销请求"
-                        )
+                        runtime.statusMessage = LocalizedMessage(key: "ui.logging_out")
+                        self.appendLog(profileID: profileID, key: "portal.sending_portal_logout_request")
                         self.publish(profileID)
                     }
                     do {
@@ -1565,8 +1451,8 @@ final class PortalController: ObservableObject {
                                   runtime.isGenerationCurrent(generation) else { return }
                             self.finishSession(
                                 profileID: profileID,
-                                message: LocalizedMessage("Logged out. Session ended cleanly.", "已退出登录。会话已正常结束。"),
-                                log: LocalizedMessage("Logout accepted by the Portal server.", "Portal 服务器已接受注销请求。")
+                                message: LocalizedMessage(key: "portal.logged_out_session_ended_cleanly"),
+                                log: LocalizedMessage(key: "portal.logout_accepted_by_the_portal")
                             )
                         }
                     } catch {
@@ -1576,14 +1462,8 @@ final class PortalController: ObservableObject {
                                   runtime.isGenerationCurrent(generation) else { return }
                             self.finishSession(
                                 profileID: profileID,
-                                message: LocalizedMessage(
-                                    "Session stopped, but logout failed: \(localized.english)",
-                                    "会话已停止，但注销失败：\(localized.chinese)"
-                                ),
-                                log: LocalizedMessage(
-                                    "Logout failed: \(localized.english)",
-                                    "注销失败：\(localized.chinese)"
-                                )
+                                message: LocalizedMessage(key: "portal.status.stopped_logout_failed", .message(localized)),
+                                log: LocalizedMessage(key: "portal.log.logout_failed", .message(localized))
                             )
                         }
                     }
@@ -1606,14 +1486,8 @@ final class PortalController: ObservableObject {
                                   runtime.isGenerationCurrent(generation) else { return }
                             self.finishSession(
                                 profileID: profileID,
-                                message: LocalizedMessage(
-                                    "Session ended: \(localized.english)",
-                                    "会话已结束：\(localized.chinese)"
-                                ),
-                                log: LocalizedMessage(
-                                    "Heartbeat loop ended: \(localized.english)",
-                                    "心跳循环已结束：\(localized.chinese)"
-                                )
+                                message: LocalizedMessage(key: "portal.status.session_ended", .message(localized)),
+                                log: LocalizedMessage(key: "portal.log.heartbeat_ended", .message(localized))
                             )
                         }
                     }
@@ -1624,8 +1498,8 @@ final class PortalController: ObservableObject {
                               runtime.isGenerationCurrent(generation) else { return }
                         self.finishSession(
                             profileID: profileID,
-                            message: LocalizedMessage("Disconnected.", "已断开连接。"),
-                            log: LocalizedMessage("Session stopped.", "会话已停止。")
+                            message: LocalizedMessage(key: "portal.disconnected"),
+                            log: LocalizedMessage(key: "portal.session_stopped")
                         )
                     }
                 }
@@ -1643,15 +1517,8 @@ final class PortalController: ObservableObject {
                         runtime.reconnectAttempts = 0
                         runtime.activeHandle = handle
                         runtime.state = .alreadyOnline
-                        runtime.statusMessage = LocalizedMessage(
-                            "Already online — log out to end the existing Portal session, then log in again.",
-                            "账号仍在线 — 请点击“退出登录”结束现有 Portal 会话，然后重新登录。"
-                        )
-                        self.appendLog(
-                            profileID: profileID,
-                            "Login rejected: \(localized.english) Log out is available to end the existing server session.",
-                            "登录被拒绝：\(localized.chinese) 可点击“退出登录”结束服务器上的现有会话。"
-                        )
+                        runtime.statusMessage = LocalizedMessage(key: "portal.already_online_log_out_to")
+                        self.appendLog(profileID: profileID, key: "portal.log.login_rejected_already_online", .message(localized))
                         self.publish(profileID)
                     }
                     handle.waitForStop()
@@ -1665,15 +1532,8 @@ final class PortalController: ObservableObject {
                             guard self.sessions[profileID] === runtime,
                                   runtime.isGenerationCurrent(generation) else { return }
                             runtime.state = .loggingOut
-                            runtime.statusMessage = LocalizedMessage(
-                                "Logging out of the existing Portal session…",
-                                "正在退出服务器上的现有 Portal 会话…"
-                            )
-                            self.appendLog(
-                                profileID: profileID,
-                                "Sending Portal logout request for the existing session",
-                                "正在为现有会话发送 Portal 注销请求"
-                            )
+                            runtime.statusMessage = LocalizedMessage(key: "portal.logging_out_of_the_existing")
+                            self.appendLog(profileID: profileID, key: "portal.sending_portal_logout_request_for")
                             self.publish(profileID)
                         }
                         do {
@@ -1683,14 +1543,8 @@ final class PortalController: ObservableObject {
                                       runtime.isGenerationCurrent(generation) else { return }
                                 self.finishSession(
                                     profileID: profileID,
-                                    message: LocalizedMessage(
-                                        "Logged out. Existing Portal session ended.",
-                                        "已退出登录。现有 Portal 会话已结束。"
-                                    ),
-                                    log: LocalizedMessage(
-                                        "Logout accepted by the Portal server.",
-                                        "Portal 服务器已接受注销请求。"
-                                    )
+                                    message: LocalizedMessage(key: "portal.logged_out_existing_portal_session"),
+                                    log: LocalizedMessage(key: "portal.logout_accepted_by_the_portal")
                                 )
                             }
                         } catch {
@@ -1700,14 +1554,8 @@ final class PortalController: ObservableObject {
                                       runtime.isGenerationCurrent(generation) else { return }
                                 self.finishSession(
                                     profileID: profileID,
-                                    message: LocalizedMessage(
-                                        "Logged out locally, but ending the existing server session failed: \(logoutError.english)",
-                                        "已在本地退出，但结束服务器上的现有会话失败：\(logoutError.chinese)"
-                                    ),
-                                    log: LocalizedMessage(
-                                        "Logout of the existing session failed: \(logoutError.english)",
-                                        "注销现有会话失败：\(logoutError.chinese)"
-                                    )
+                                    message: LocalizedMessage(key: "portal.status.existing_logout_failed", .message(logoutError)),
+                                    log: LocalizedMessage(key: "portal.log.existing_logout_failed", .message(logoutError))
                                 )
                             }
                         }
@@ -1718,11 +1566,8 @@ final class PortalController: ObservableObject {
                                   runtime.isGenerationCurrent(generation) else { return }
                             self.finishSession(
                                 profileID: profileID,
-                                message: LocalizedMessage("Disconnected.", "已断开连接。"),
-                                log: LocalizedMessage(
-                                    "Pending server session released without logout.",
-                                    "已释放待处理的服务器会话，但未发送注销请求。"
-                                )
+                                message: LocalizedMessage(key: "portal.disconnected"),
+                                log: LocalizedMessage(key: "portal.pending_server_session_released_without")
                             )
                         }
                         return
@@ -1747,11 +1592,7 @@ final class PortalController: ObservableObject {
                             runtime.context = nil
                             runtime.state = .idle
                             runtime.statusMessage = localized
-                            self.appendLog(
-                                profileID: profileID,
-                                "Reconnect stopped: \(localized.english)",
-                                "重连已停止：\(localized.chinese)"
-                            )
+                            self.appendLog(profileID: profileID, key: "portal.log.reconnect_stopped", .message(localized))
                             self.publish(profileID)
                         }
                     } else {
@@ -1759,11 +1600,7 @@ final class PortalController: ObservableObject {
                         runtime.context = nil
                         runtime.state = .idle
                         runtime.statusMessage = localized
-                        self.appendLog(
-                            profileID: profileID,
-                            "Login failed: \(localized.english)",
-                            "登录失败：\(localized.chinese)"
-                        )
+                        self.appendLog(profileID: profileID, key: "portal.log.login_failed", .message(localized))
                         self.publish(profileID)
                     }
                 }
@@ -1781,7 +1618,7 @@ final class PortalController: ObservableObject {
         runtime.context = nil
         runtime.lastHeartbeat = nil
         runtime.statusMessage = message
-        appendLog(profileID: profileID, log.english, log.chinese)
+        appendLog(profileID: profileID, log)
         publish(profileID)
     }
 
@@ -1810,8 +1647,8 @@ final class PortalController: ObservableObject {
         guard let context = runtime.context, context.autoRetryEnabled else {
             finishSession(
                 profileID: profileID,
-                message: LocalizedMessage("Disconnected.", "已断开连接。"),
-                log: LocalizedMessage("Session stopped.", "会话已停止。")
+                message: LocalizedMessage(key: "portal.disconnected"),
+                log: LocalizedMessage(key: "portal.session_stopped")
             )
             return
         }
@@ -1821,15 +1658,8 @@ final class PortalController: ObservableObject {
         runtime.activeHandle = nil
         runtime.lastHeartbeat = nil
         runtime.state = .reconnecting
-        runtime.statusMessage = LocalizedMessage(
-            "Connection lost: \(reason.english) Retrying in 5 seconds (attempt \(attempt))…",
-            "连接已断开：\(reason.chinese) 5 秒后重试（第 \(attempt) 次）…"
-        )
-        appendLog(
-            profileID: profileID,
-            "Session lost; scheduling reconnect attempt \(attempt) in 5 seconds: \(reason.english)",
-            "会话已断开；将在 5 秒后进行第 \(attempt) 次自动重连：\(reason.chinese)"
-        )
+        runtime.statusMessage = LocalizedMessage(key: "portal.status.connection_lost_retrying", .message(reason), .int(attempt))
+        appendLog(profileID: profileID, key: "portal.log.session_lost_reconnecting", .int(attempt), .message(reason))
         publish(profileID)
         let work = DispatchWorkItem { [weak self, weak runtime] in
             guard let self, let runtime,
@@ -1858,8 +1688,8 @@ final class PortalController: ObservableObject {
         runtime.activeHandle = nil
         runtime.context = nil
         runtime.state = .idle
-        runtime.statusMessage = LocalizedMessage("Reconnect cancelled.", "已取消重连。")
-        appendLog(profileID: profileID, "Automatic reconnect cancelled.", "已取消自动重连。")
+        runtime.statusMessage = LocalizedMessage(key: "portal.reconnect_cancelled")
+        appendLog(profileID: profileID, key: "portal.automatic_reconnect_cancelled")
         publish(profileID)
     }
 
@@ -1876,8 +1706,8 @@ final class PortalController: ObservableObject {
         runtime.reconnectWorkItem = nil
         runtime.reconnectAttempts = 0
         runtime.state = .loggingOut
-        runtime.statusMessage = LocalizedMessage("Logging out…", "正在退出登录…")
-        appendLog(profileID: profileID, "Logout requested", "已请求注销")
+        runtime.statusMessage = LocalizedMessage(key: "ui.logging_out")
+        appendLog(profileID: profileID, key: "portal.logout_requested")
         publish(profileID)
         handle.requestLogout()
     }
@@ -1905,7 +1735,7 @@ final class PortalController: ObservableObject {
                 runtime.context = nil
                 runtime.state = .idle
                 runtime.lastHeartbeat = nil
-                runtime.statusMessage = LocalizedMessage("Disconnected.", "已断开连接。")
+                runtime.statusMessage = LocalizedMessage(key: "portal.disconnected")
                 publish(profileID)
             case .online, .alreadyOnline:
                 logout(profileID: profileID)

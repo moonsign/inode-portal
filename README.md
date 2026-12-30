@@ -11,7 +11,7 @@ An independent, native **arm64** macOS client for the H3C iNode **Portal v2** pr
 - **macOS Keychain vault** — stores remembered credentials in a single encrypted Keychain item, with optional one-time read-only import from an existing stock iNodeClient installation.
 - **Auto Routes & Route Table** — location-based static IPv4 route rules gated by Touch ID / device authentication (with JSON import/export) plus a read-only kernel route viewer.
 - **Stock client cleanup** — optional tool to remove legacy `/Applications/iNodeClient` components without running vendor uninstall scripts.
-- **Bilingual UI** — English and Simplified Chinese, with native Launch at Login (`SMAppService`).
+- **Native Settings (`⌘,`) & updates** — dedicated macOS Settings window for language (`Follow System`, `English`, `简体中文` via native `.lproj` bundles), Launch at Login (`SMAppService`), and SHA-256 + code-signature verified updates from GitHub Releases.
 
 ## Requirements
 

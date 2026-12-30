@@ -7,7 +7,7 @@ import InodePortalCore
 
 struct RouteTableFailure: LocalizedError {
     let message: LocalizedMessage
-    var errorDescription: String? { message.english }
+    var errorDescription: String? { message.text(.english) }
 }
 
 enum RouteTableService {
@@ -18,10 +18,7 @@ enum RouteTableService {
         let table = runReadOnly(executable: netstatPath, arguments: ["-rn", "-f", "inet"])
         guard table.status == 0 else {
             let detail = table.error.isEmpty ? "netstat exited \(table.status)." : table.error
-            return .failure(RouteTableFailure(message: LocalizedMessage(
-                "Could not read the IPv4 route table: \(detail)",
-                "无法读取 IPv4 路由表：\(detail)"
-            )))
+            return .failure(RouteTableFailure(message: LocalizedMessage(key: "routetable.could_not_read_the_ipv4", .string(String(describing: detail)))))
         }
         let effective = runReadOnly(executable: routePath, arguments: ["-n", "get", "default"])
         return .success(RouteTableParser.parse(
@@ -144,7 +141,7 @@ final class RouteAdministrator {
 
     private func runBatchLocked(commands: [RouteAdministratorCommand]) -> Result<LocalizedMessage, RouteTableFailure> {
         guard !commands.isEmpty else {
-            return .success(LocalizedMessage("Done.", "完成。"))
+            return .success(LocalizedMessage(key: "common.done"))
         }
         // Encode each command as [mode ("ignore"|"strict"), argc, arg1, ..., argN]
         // passed purely through positional parameters ("$@"), never interpolated.
@@ -193,29 +190,20 @@ final class RouteAdministrator {
         } catch let failure as RouteTableFailure {
             return .failure(failure)
         } catch {
-            return .failure(RouteTableFailure(message: LocalizedMessage(
-                "Administrator authorization failed: \(error.localizedDescription)",
-                "管理员授权失败：\(error.localizedDescription)"
-            )))
+            return .failure(RouteTableFailure(message: LocalizedMessage(key: "routetable.administrator_authorization_failed", .string(String(describing: error.localizedDescription)))))
         }
 
         let toolArguments = ["-c", script, "inode-route-helper"] + arguments
         let allocated = toolArguments.map { strdup($0) }
         guard !allocated.contains(where: { $0 == nil }) else {
             for pointer in allocated { free(pointer) }
-            return .failure(RouteTableFailure(message: LocalizedMessage(
-                "Could not allocate memory for the administrator route command.",
-                "无法为管理员路由命令分配内存。"
-            )))
+            return .failure(RouteTableFailure(message: LocalizedMessage(key: "routetable.could_not_allocate_memory_for")))
         }
         let argv = allocated + [nil]
         var pipe: UnsafeMutablePointer<FILE>?
         guard let execute = routeAuthorizationExecute else {
             for pointer in allocated { free(pointer) }
-            return .failure(RouteTableFailure(message: LocalizedMessage(
-                "The system administrator execution API is unavailable.",
-                "系统管理员执行 API 不可用。"
-            )))
+            return .failure(RouteTableFailure(message: LocalizedMessage(key: "routetable.the_system_administrator_execution_api")))
         }
         let status = argv.withUnsafeBufferPointer { buffer in
             "/bin/sh".withCString { path in
@@ -237,29 +225,26 @@ final class RouteAdministrator {
             return .failure(RouteTableFailure(message: authorizationFailure(status)))
         }
         guard let pipe else {
-            return .failure(RouteTableFailure(message: LocalizedMessage(
-                "Administrator action did not return a result pipe.",
-                "管理员操作未返回结果管道。"
-            )))
+            return .failure(RouteTableFailure(message: LocalizedMessage(key: "routetable.administrator_action_did_not_return")))
         }
         let output = drain(pipe)
         let marker = "__INODE_ROUTE_EXIT__="
         guard let range = output.range(of: marker, options: .backwards) else {
             let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            return .failure(RouteTableFailure(message: LocalizedMessage(
-                detail.isEmpty ? "Administrator route command returned no status." : detail,
-                detail.isEmpty ? "管理员路由命令未返回状态。" : detail
-            )))
+            let msg = detail.isEmpty
+                ? LocalizedMessage(key: "routetable.error.no_status")
+                : LocalizedMessage.verbatim(detail)
+            return .failure(RouteTableFailure(message: msg))
         }
         let codeText = output[range.upperBound...]
             .prefix(while: { $0 != "\n" && $0 != "\r" && $0 != " " })
         let code = Int(codeText) ?? -1
         let detail = output[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
         if code == 0 {
-            return .success(LocalizedMessage("Done.", "完成。"))
+            return .success(LocalizedMessage(key: "common.done"))
         }
         let text = detail.isEmpty ? "route exited \(code)." : detail
-        return .failure(RouteTableFailure(message: LocalizedMessage(text, text)))
+        return .failure(RouteTableFailure(message: .verbatim(text)))
     }
 
     private func authorizedReferenceLocked() throws -> AuthorizationRef {
@@ -292,21 +277,12 @@ final class RouteAdministrator {
 
     private func authorizationFailure(_ status: OSStatus) -> LocalizedMessage {
         if status == errAuthorizationCanceled {
-            return LocalizedMessage(
-                "Administrator authorization was cancelled.",
-                "管理员授权已取消。"
-            )
+            return LocalizedMessage(key: "routetable.administrator_authorization_was_cancelled")
         }
         if status == errAuthorizationDenied {
-            return LocalizedMessage(
-                "Administrator authorization was denied.",
-                "管理员授权被拒绝。"
-            )
+            return LocalizedMessage(key: "routetable.administrator_authorization_was_denied")
         }
-        return LocalizedMessage(
-            "Administrator authorization failed (code \(status)).",
-            "管理员授权失败（代码 \(status)）。"
-        )
+        return LocalizedMessage(key: "routetable.administrator_authorization_failed_code", .string(String(describing: status)))
     }
 
     private func drain(_ pipe: UnsafeMutablePointer<FILE>) -> String {
@@ -561,7 +537,7 @@ struct RouteTableView: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(language.text("Reading the IPv4 route table…", "正在读取 IPv4 路由表…"))
+                    Text(language.localized("routetable.reading_the_ipv4_route_table"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -601,7 +577,7 @@ struct RouteTableView: View {
                     routeRow(route, snapshot: snapshot)
                 }
                 if snapshot.routes.isEmpty {
-                    Text(language.text("No IPv4 routes were returned.", "未返回 IPv4 路由。"))
+                    Text(language.localized("routetable.no_ipv4_routes_were_returned"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -622,10 +598,10 @@ struct RouteTableView: View {
     private var tableHeader: some View {
         HStack(spacing: 8) {
             Color.clear.frame(width: 18, height: 1)
-            tableCell(language.text("Destination", "目标"), width: 150, alignment: .leading)
-            tableCell(language.text("Gateway", "网关"), width: 160, alignment: .leading)
-            tableCell(language.text("Interface", "接口"), width: 70, alignment: .leading)
-            tableCell(language.text("Flags", "标志"), width: 78, alignment: .leading)
+            tableCell(language.localized("routes.destination"), width: 150, alignment: .leading)
+            tableCell(language.localized("routes.gateway"), width: 160, alignment: .leading)
+            tableCell(language.localized("routetable.interface"), width: 70, alignment: .leading)
+            tableCell(language.localized("routetable.flags"), width: 78, alignment: .leading)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 7)
@@ -644,16 +620,16 @@ struct RouteTableView: View {
                     if effective {
                         Image(systemName: "arrow.right.circle.fill")
                             .foregroundStyle(onlineGreen)
-                            .help(language.text("Effective default route", "当前生效的默认路由"))
+                            .help(language.localized("routetable.effective_default_route"))
                     } else if route.isDefault {
                         Image(systemName: "arrow.right.circle")
                             .foregroundStyle(.orange)
-                            .help(language.text("Additional default route", "其他默认路由"))
+                            .help(language.localized("routetable.additional_default_route"))
                     } else if !RouteCommandBuilder.canDelete(route) {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 8))
                             .foregroundStyle(.secondary)
-                            .help(language.text("Interface/link route", "接口/链路路由"))
+                            .help(language.localized("routetable.interface_link_route"))
                     }
                 }
                 .frame(width: 18, height: 16)
@@ -695,30 +671,24 @@ struct RouteTableView: View {
 
     private func routeHelp(_ route: RouteEntry, effective: Bool) -> String {
         var parts: [String] = []
-        if effective { parts.append(language.text("Effective default route", "当前生效的默认路由")) }
-        else if route.isDefault { parts.append(language.text("Additional default route", "其他默认路由")) }
+        if effective { parts.append(language.localized("routetable.effective_default_route")) }
+        else if route.isDefault { parts.append(language.localized("routetable.additional_default_route")) }
         if let expire = route.expire, !expire.isEmpty {
-            parts.append(language.text("Expire: \(expire)", "过期：\(expire)"))
+            parts.append(language.localized("routetable.expire", String(describing: expire)))
         }
         if !RouteCommandBuilder.canDelete(route) {
-            parts.append(language.text("Interface/link route", "接口/链路路由"))
+            parts.append(language.localized("routetable.interface_link_route"))
         }
         return parts.joined(separator: " · ")
     }
 
     private func tableFooter(_ snapshot: RouteTableSnapshot) -> some View {
         HStack(spacing: 8) {
-            Text(language.text(
-                "\(snapshot.routes.count) routes",
-                "\(snapshot.routes.count) 条路由"
-            ))
+            Text(language.localized("routetable.routes", String(describing: snapshot.routes.count)))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Spacer()
-            Text(language.text(
-                "Updated \(timeString(snapshot.readAt))",
-                "更新于 \(timeString(snapshot.readAt))"
-            ))
+            Text(language.localized("routetable.updated", String(describing: timeString(snapshot.readAt))))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -729,7 +699,7 @@ struct RouteTableView: View {
             Button {
                 store.refresh(showProgress: true)
             } label: {
-                Label(language.text("Refresh", "刷新"), systemImage: "arrow.clockwise")
+                Label(language.localized("routes.refresh"), systemImage: "arrow.clockwise")
             }
             .appSecondaryButton()
             .controlSize(.small)
@@ -737,7 +707,7 @@ struct RouteTableView: View {
                 ProgressView().controlSize(.small)
             }
             Spacer()
-            Label(language.text("Review only", "仅供查看"), systemImage: "eye")
+            Label(language.localized("routetable.review_only"), systemImage: "eye")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

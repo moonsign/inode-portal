@@ -24,41 +24,39 @@ struct StockInstallationStatus: Equatable {
     }
 
     func remainingSummary(_ language: AppLanguage) -> String {
-        var parts: [String] = []
-        if language == .english {
-            if appPresent { parts.append("stock app") }
-            if uninstallerPresent { parts.append("uninstaller") }
-            if launchDaemonPresent { parts.append("LaunchDaemon file") }
-            if startupItemPresent { parts.append("StartupItem") }
-            if !loadedDaemonLabels.isEmpty {
-                parts.append("loaded services (\(loadedDaemonLabels.joined(separator: ", ")))")
+        remainingSummaryMessage.text(language)
+    }
+
+    var remainingSummaryMessage: LocalizedMessage {
+        var parts: [LocalizedMessage] = []
+        if appPresent { parts.append(LocalizedMessage(key: "cleanup.item.stock_app")) }
+        if uninstallerPresent { parts.append(LocalizedMessage(key: "cleanup.item.uninstaller")) }
+        if launchDaemonPresent { parts.append(LocalizedMessage(key: "cleanup.item.launch_daemon")) }
+        if startupItemPresent { parts.append(LocalizedMessage(key: "cleanup.item.startup_item")) }
+        if !loadedDaemonLabels.isEmpty {
+            let joined = loadedDaemonLabels.dropFirst().reduce(LocalizedMessage.verbatim(loadedDaemonLabels[0])) { acc, item in
+                LocalizedMessage(key: "common.list_join", .message(acc), .string(item))
             }
-            if !runningProcesses.isEmpty {
-                parts.append("running processes (\(runningProcesses.joined(separator: ", ")))")
-            }
-            if !libraryPaths.isEmpty {
-                parts.append("\(libraryPaths.count) \(libraryPaths.count == 1 ? "stock library" : "stock libraries")")
-            }
-            if !receiptPaths.isEmpty {
-                parts.append("\(receiptPaths.count) \(receiptPaths.count == 1 ? "vendor receipt" : "vendor receipts")")
-            }
-            if configPresent { parts.append("/etc/iNode config") }
-        } else {
-            if appPresent { parts.append("原版应用") }
-            if uninstallerPresent { parts.append("卸载脚本") }
-            if launchDaemonPresent { parts.append("LaunchDaemon 文件") }
-            if startupItemPresent { parts.append("StartupItem") }
-            if !loadedDaemonLabels.isEmpty {
-                parts.append("已加载的服务（\(loadedDaemonLabels.joined(separator: "、"))）")
-            }
-            if !runningProcesses.isEmpty {
-                parts.append("运行中的进程（\(runningProcesses.joined(separator: "、"))）")
-            }
-            if !libraryPaths.isEmpty { parts.append("\(libraryPaths.count) 个原版库") }
-            if !receiptPaths.isEmpty { parts.append("\(receiptPaths.count) 个厂商收据") }
-            if configPresent { parts.append("/etc/iNode 配置") }
+            parts.append(LocalizedMessage(key: "cleanup.item.loaded_services", .message(joined)))
         }
-        return parts.joined(separator: language == .english ? ", " : "、")
+        if !runningProcesses.isEmpty {
+            let joined = runningProcesses.dropFirst().reduce(LocalizedMessage.verbatim(runningProcesses[0])) { acc, item in
+                LocalizedMessage(key: "common.list_join", .message(acc), .string(item))
+            }
+            parts.append(LocalizedMessage(key: "cleanup.item.running_processes", .message(joined)))
+        }
+        if !libraryPaths.isEmpty {
+            let key = libraryPaths.count == 1 ? "cleanup.item.library_one" : "cleanup.item.library_other"
+            parts.append(LocalizedMessage(key: key, .int(libraryPaths.count)))
+        }
+        if !receiptPaths.isEmpty {
+            let key = receiptPaths.count == 1 ? "cleanup.item.receipt_one" : "cleanup.item.receipt_other"
+            parts.append(LocalizedMessage(key: key, .int(receiptPaths.count)))
+        }
+        if configPresent { parts.append(LocalizedMessage(key: "cleanup.item.etc_config")) }
+        return parts.dropFirst().reduce(parts.first ?? .verbatim("")) { acc, item in
+            LocalizedMessage(key: "common.list_join", .message(acc), .message(item))
+        }
     }
 }
 
@@ -164,10 +162,7 @@ enum LegacyCleanup {
     static func runStockUninstall(status: StockInstallationStatus,
                                   completion: @escaping (Result<LocalizedMessage, Error>) -> Void) {
         guard !status.isClean else {
-            let message = LocalizedMessage(
-                "No stock iNodeClient components were detected.",
-                "未检测到原版 iNodeClient 组件。"
-            )
+            let message = LocalizedMessage(key: "cleanup.error.none_detected")
             completion(.failure(LegacyCleanupError(message: message)))
             return
         }
@@ -179,14 +174,11 @@ enum LegacyCleanup {
                     let after = scanStockInstallation()
                     DispatchQueue.main.async {
                         if after.isClean {
-                            completion(.success(LocalizedMessage(
-                                "Final scan is clean: no stock app, services, libraries, receipts, or config remain.",
-                                "最终扫描通过：没有原版应用、服务、库、安装收据或配置残留。"
-                            )))
+                            completion(.success(LocalizedMessage(key: "cleanup.success.clean")))
                         } else {
                             let message = LocalizedMessage(
-                                "Cleanup finished, but stock components remain: \(after.remainingSummary(.english)).",
-                                "清理已完成，但仍检测到原版组件：\(after.remainingSummary(.chinese))。"
+                                key: "cleanup.error.remaining",
+                                .message(after.remainingSummaryMessage)
                             )
                             completion(.failure(LegacyCleanupError(message: message)))
                         }
@@ -269,19 +261,16 @@ enum LegacyCleanup {
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if process.terminationStatus == 0 {
                     let message = output.isEmpty
-                        ? LocalizedMessage("Done.", "完成。")
-                        : LocalizedMessage(output, output)
+                        ? LocalizedMessage(key: "common.done")
+                        : LocalizedMessage.verbatim(output)
                     DispatchQueue.main.async { completion(.success(message)) }
                 } else {
                     let status = process.terminationStatus
                     let message: LocalizedMessage
                     if errorText.isEmpty {
-                        message = LocalizedMessage(
-                            "Administrator action failed (exit \(status)).",
-                            "管理员操作失败（退出码 \(status)）。"
-                        )
+                        message = LocalizedMessage(key: "cleanup.error.admin_exit", .int(Int(status)))
                     } else {
-                        message = LocalizedMessage(errorText, errorText)
+                        message = LocalizedMessage.verbatim(errorText)
                     }
                     let error = LegacyCleanupError(message: message)
                     DispatchQueue.main.async { completion(.failure(error)) }

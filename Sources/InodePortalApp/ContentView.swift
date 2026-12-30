@@ -17,9 +17,9 @@ enum AppTab: String, CaseIterable, Identifiable {
 
     func title(_ language: AppLanguage) -> String {
         switch self {
-        case .connection: return language.text("Connection", "连接")
-        case .activity: return language.text("Activity", "日志")
-        case .tools: return language.text("Tools", "工具")
+        case .connection: return language.localized("ui.connection")
+        case .activity: return language.localized("ui.activity")
+        case .tools: return language.localized("ui.tools")
         }
     }
 
@@ -51,7 +51,8 @@ private enum ActivityScope: Hashable {
 struct ContentView: View {
     @EnvironmentObject private var controller: PortalController
     @EnvironmentObject private var languageStore: LanguageStore
-    @StateObject private var autoRun = AutoRunStore()
+    @EnvironmentObject private var autoRun: AutoRunStore
+    @EnvironmentObject private var updateStore: AppUpdateStore
     @StateObject private var locationRouteStore = LocationRouteStore()
     @Namespace private var mainTabNamespace
     @Namespace private var profileBarNamespace
@@ -59,6 +60,8 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = AppTab.initial
     @State private var activityScope: ActivityScope = .all
     @State private var pendingDeleteProfileID: UUID?
+    @State private var hoveredProfileID: UUID?
+    @State private var hoveredCloseProfileID: UUID?
 
     private var language: AppLanguage { languageStore.language }
 
@@ -66,20 +69,6 @@ struct ContentView: View {
         Binding(
             get: { controller.isDefaultProfile },
             set: { controller.setSelectedAsDefault($0) }
-        )
-    }
-
-    private var autoRunBinding: Binding<Bool> {
-        Binding(
-            get: { autoRun.isEnabled },
-            set: { autoRun.setEnabled($0) }
-        )
-    }
-
-    private var showAutoRunError: Binding<Bool> {
-        Binding(
-            get: { autoRun.errorMessage != nil },
-            set: { if !$0 { autoRun.errorMessage = nil } }
         )
     }
 
@@ -94,7 +83,7 @@ struct ContentView: View {
         switch controller.state {
         case .online: return onlineGreen
         case .connecting, .alreadyOnline, .loggingOut, .probing, .reconnecting: return .orange
-        case .idle: return controller.gateway == nil && !controller.statusMessage.english.hasPrefix("Ready") ? .red : appAccent
+        case .idle: return controller.gateway == nil && !controller.statusMessage.text(.english).hasPrefix("Ready") ? .red : appAccent
         }
     }
 
@@ -106,8 +95,8 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(.horizontal, 28)
-        .padding(.vertical, 20)
-        .frame(width: 680, height: 717)
+        .padding(.vertical, 18)
+        .frame(width: 680, height: 696, alignment: .topLeading)
         .background {
             if #available(macOS 26.0, *) {
                 LiquidGlassBackdrop()
@@ -146,11 +135,6 @@ struct ContentView: View {
         .onChange(of: languageStore.language) { newLanguage in
             locationRouteStore.language = newLanguage
         }
-        .alert(language.text("Auto run", "自动运行"), isPresented: showAutoRunError) {
-            Button(language.text("OK", "好")) { autoRun.errorMessage = nil }
-        } message: {
-            Text(autoRun.errorMessage?.text(language) ?? "")
-        }
         .environmentObject(locationRouteStore)
     }
 
@@ -158,8 +142,7 @@ struct ContentView: View {
     private var tabContent: some View {
         switch selectedTab {
         case .connection:
-            VStack(alignment: .leading, spacing: 16) {
-                profileBar
+            VStack(alignment: .leading, spacing: 14) {
                 connectionCard
                 primaryAction
                 statusCard
@@ -174,84 +157,147 @@ struct ContentView: View {
 
     private var profileBar: some View {
         HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 3) {
-                    ForEach(controller.profiles) { profile in
-                        Button {
-                            controller.selectProfile(profile.id)
-                        } label: {
-                            HStack(spacing: 5) {
-                                if profile.id == controller.defaultProfileID {
-                                    Image(systemName: "star.fill")
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(profileStatusColor(profile.id))
-                                        .frame(width: 8, height: 8)
-                                        .accessibilityLabel(language.text("Default connection", "默认连接"))
-                                } else {
-                                    Circle()
-                                        .fill(profileStatusColor(profile.id))
-                                        .frame(width: 6, height: 6)
-                                        .accessibilityHidden(true)
-                                }
-                                Text(profile.name.isEmpty ? language.text("Unnamed", "未命名") : profile.name)
-                                    .lineLimit(1)
-                            }
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                        .disabled(!controller.canModifyProfiles && controller.selectedProfileID != profile.id)
-                        .foregroundStyle(appGlassTabForeground(
-                            selected: controller.selectedProfileID == profile.id,
-                            unselected: Color.secondary,
-                            legacySelected: Color.primary
-                        ))
-                        .background {
-                            GlassTabSelectionBackground(
-                                selected: controller.selectedProfileID == profile.id,
-                                namespace: profileBarNamespace,
-                                id: "profile-tab",
-                                cornerRadius: appInnerPillRadius(glassOuter: 16, padding: 3, legacyRadius: 6),
-                                legacyFill: appAccent.opacity(0.12),
-                                legacyRadius: 6
-                            )
-                        }
-                    }
-                    Button {
-                        controller.addProfile()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .focusable(false)
-                    .help(language.text("Add connection", "添加连接"))
-                    .disabled(!controller.canAddProfile)
+            ViewThatFits(in: .horizontal) {
+                profileBarGroup
+                ScrollView(.horizontal, showsIndicators: false) {
+                    profileBarItems
                 }
                 .padding(3)
                 .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 8, fallbackOpacity: 0.055)
                 .animation(.spring(response: 0.32, dampingFraction: 0.82), value: controller.selectedProfileID)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
         }
-        .alert(language.text("Remove this connection?", "移除此连接？"), isPresented: showDeleteConfirmation) {
-            Button(language.text("Remove", "移除"), role: .destructive) {
+        .alert(language.localized("ui.remove_this_connection"), isPresented: showDeleteConfirmation) {
+            Button(language.localized("ui.remove"), role: .destructive) {
                 if let id = pendingDeleteProfileID {
                     controller.deleteProfile(id)
                 }
                 pendingDeleteProfileID = nil
             }
-            Button(language.text("Cancel", "取消"), role: .cancel) { }
+            Button(language.localized("common.cancel"), role: .cancel) { }
         } message: {
-            Text(language.text(
-                "Only this app's saved connection is removed. The installed iNodeClient profile is not touched.",
-                "只会移除此应用中保存的连接，不会影响已安装的 iNodeClient 配置。"
-            ))
+            Text(language.localized("ui.only_this_app_s_saved"))
+        }
+    }
+
+    private var profileBarGroup: some View {
+        profileBarItems
+            .padding(3)
+            .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 8, fallbackOpacity: 0.055)
+            .animation(.spring(response: 0.32, dampingFraction: 0.82), value: controller.selectedProfileID)
+    }
+
+    private var profileBarItems: some View {
+        HStack(spacing: 3) {
+            ForEach(controller.profiles) { profile in
+                let isSelected = controller.selectedProfileID == profile.id
+                let canDelete = controller.canDeleteProfile(profile.id)
+                let showClose = canDelete && hoveredProfileID == profile.id
+                HStack(spacing: 4) {
+                    Button {
+                        controller.selectProfile(profile.id)
+                    } label: {
+                        HStack(spacing: 5) {
+                            if profile.id == controller.defaultProfileID {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(profileStatusColor(profile.id))
+                                    .frame(width: 8, height: 8)
+                                    .accessibilityLabel(language.localized("ui.default_connection"))
+                            } else {
+                                Circle()
+                                    .fill(profileStatusColor(profile.id))
+                                    .frame(width: 6, height: 6)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(profile.name.isEmpty ? language.localized("routes.unnamed") : profile.name)
+                                .lineLimit(1)
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.leading, 11)
+                        .padding(.trailing, showClose ? 2 : 11)
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .disabled(!controller.canModifyProfiles && !isSelected)
+
+                    if showClose {
+                        Button {
+                            pendingDeleteProfileID = profile.id
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(hoveredCloseProfileID == profile.id ? destructiveRed : Color.secondary)
+                                .frame(width: 15, height: 15)
+                                .background(
+                                    Circle().fill(
+                                        hoveredCloseProfileID == profile.id
+                                            ? destructiveRed.opacity(0.16)
+                                            : Color.primary.opacity(0.10)
+                                    )
+                                )
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .padding(.trailing, 6)
+                        .onHover { hovering in
+                            hoveredCloseProfileID = hovering ? profile.id : (hoveredCloseProfileID == profile.id ? nil : hoveredCloseProfileID)
+                        }
+                        .help(language.localized("ui.remove_this_connection_2"))
+                        .accessibilityLabel(language.localized("ui.remove_this_connection_2"))
+                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    }
+                }
+                .foregroundStyle(appGlassTabForeground(
+                    selected: isSelected,
+                    unselected: Color.secondary,
+                    legacySelected: Color.primary
+                ))
+                .background {
+                    GlassTabSelectionBackground(
+                        selected: isSelected,
+                        namespace: profileBarNamespace,
+                        id: "profile-tab",
+                        cornerRadius: appInnerPillRadius(glassOuter: 16, padding: 3, legacyRadius: 6),
+                        legacyFill: appAccent.opacity(0.12),
+                        legacyRadius: 6
+                    )
+                }
+                .contentShape(Capsule())
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        if hovering {
+                            hoveredProfileID = profile.id
+                        } else if hoveredProfileID == profile.id {
+                            hoveredProfileID = nil
+                            if hoveredCloseProfileID == profile.id {
+                                hoveredCloseProfileID = nil
+                            }
+                        }
+                    }
+                }
+                .accessibilityAction(named: language.localized("ui.remove_this_connection_2")) {
+                    if controller.canDeleteProfile(profile.id) {
+                        pendingDeleteProfileID = profile.id
+                    }
+                }
+            }
+            Button {
+                controller.addProfile()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help(language.localized("ui.add_connection"))
+            .disabled(!controller.canAddProfile)
         }
     }
 
@@ -290,7 +336,7 @@ struct ContentView: View {
             }
         }
         .padding(4)
-        .appGlassGroup(cornerRadius: 20, fallbackCornerRadius: 11, fallbackOpacity: 0.07)
+        .appGlassGroup(cornerRadius: 20, fallbackCornerRadius: 11, fallbackOpacity: 0.07, prominence: .primary)
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: selectedTab)
     }
 
@@ -310,16 +356,12 @@ struct ContentView: View {
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                     versionBadge
                 }
-                Text(language.text(
-                    "for Apple Silicon · native arm64 Portal client",
-                    "Apple Silicon 原生 arm64 Portal 客户端"
-                ))
+                Text(language.localized("ui.for_apple_silicon_native_arm64"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            languageSwitch
-            autoRunToggle
+            SettingsButton(language: language, showBadge: updateStore.hasAvailableUpdate)
         }
     }
 
@@ -331,40 +373,6 @@ struct ContentView: View {
             .background(Capsule().fill(Color.primary.opacity(0.07)))
             .foregroundStyle(.secondary)
             .fixedSize()
-    }
-
-    private var autoRunToggle: some View {
-        Toggle(isOn: autoRunBinding) {
-            Text(language.text("Auto run", "自动运行"))
-                .font(.system(size: 12, weight: .medium))
-        }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .tint(appAccent)
-        .fixedSize()
-        .help(language.text(
-            "Start iNode Portal automatically when you log in",
-            "登录 macOS 时自动启动 iNode Portal"
-        ))
-        .accessibilityLabel(language.text("Auto run at login", "登录时自动运行"))
-    }
-
-    private var languageSwitch: some View {
-        Picker(language.text("Language", "语言"), selection: $languageStore.language) {
-            ForEach(AppLanguage.allCases) { language in
-                Text(language.shortTitle).tag(language)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(width: 108)
-        .help(language.text("Switch interface language", "切换界面语言"))
-        .accessibilityLabel(language.text("Interface language", "界面语言"))
-    }
-
-    private var canDeleteSelectedProfile: Bool {
-        guard let selectedID = controller.selectedProfileID else { return false }
-        return controller.canDeleteProfile(selectedID)
     }
 
     private func profileStatusColor(_ profileID: UUID) -> Color {
@@ -381,40 +389,16 @@ struct ContentView: View {
     private var connectionCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    sectionTitle(language.text("CONNECTION", "连接"), systemImage: "network")
-                    Spacer(minLength: 8)
-                    // Always keep the slot: hiding the icon conditionally changed
-                    // the card header height and shifted the form rows.
-                    Button {
-                        guard canDeleteSelectedProfile,
-                              let selectedID = controller.selectedProfileID else { return }
-                        pendingDeleteProfileID = selectedID
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 24, height: 22)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .focusable(false)
-                    .foregroundStyle(.secondary)
-                    .opacity(canDeleteSelectedProfile ? 1 : 0)
-                    .disabled(!canDeleteSelectedProfile)
-                    .allowsHitTesting(canDeleteSelectedProfile)
-                    .accessibilityHidden(!canDeleteSelectedProfile)
-                    .help(language.text("Remove this connection", "移除此连接"))
-                    .accessibilityLabel(language.text("Remove this connection", "移除此连接"))
-                }
-                .frame(height: 22)
+                profileBar
+                Divider()
                 HStack(spacing: 10) {
-                    Text(language.text("Connection name", "连接名称"))
+                    Text(language.localized("ui.connection_name"))
                         .frame(width: 116, alignment: .leading)
                         .foregroundStyle(.secondary)
                     TextField("Portal Connection", text: $controller.connectionName)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!controller.canEditSelectedProfile)
-                    Toggle(language.text("Make Default", "设为默认"), isOn: makeDefaultBinding)
+                    Toggle(language.localized("ui.make_default"), isOn: makeDefaultBinding)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .tint(appAccent)
@@ -422,10 +406,10 @@ struct ContentView: View {
                         .disabled(!controller.canEditSelectedProfile)
                 }
                 HStack(spacing: 10) {
-                    Text(language.text("Server", "服务器"))
+                    Text(language.localized("ui.server"))
                         .frame(width: 116, alignment: .leading)
                         .foregroundStyle(.secondary)
-                    TextField(language.text("Portal server address", "Portal 服务器地址"), text: $controller.server)
+                    TextField(language.localized("ui.portal_server_address"), text: $controller.server)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!controller.canEditSelectedProfile)
                     Text("UDP")
@@ -437,19 +421,19 @@ struct ContentView: View {
                         .disabled(!controller.canEditSelectedProfile)
                 }
                 HStack(spacing: 10) {
-                    Text(language.text("User", "用户名"))
+                    Text(language.localized("ui.user"))
                         .frame(width: 116, alignment: .leading)
                         .foregroundStyle(.secondary)
-                    TextField(language.text("Account or phone number", "账号或手机号"), text: $controller.username)
+                    TextField(language.localized("ui.account_or_phone_number"), text: $controller.username)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!controller.canEditSelectedProfile)
                     if let gateway = controller.gateway, !gateway.domains.isEmpty {
                         let activeDomainID = effectiveDomainID(for: gateway)
-                        Text(language.text("Domain", "域"))
+                        Text(language.localized("ui.domain"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize()
-                        Picker(language.text("Domain", "域"), selection: domainSelection(for: gateway)) {
+                        Picker(language.localized("ui.domain"), selection: domainSelection(for: gateway)) {
                             ForEach(gateway.domains) { domain in
                                 Text(domain.name).tag(domain.id)
                             }
@@ -461,13 +445,13 @@ struct ContentView: View {
                     }
                 }
                 HStack(spacing: 10) {
-                    Text(language.text("Password", "密码"))
+                    Text(language.localized("ui.password"))
                         .frame(width: 116, alignment: .leading)
                         .foregroundStyle(.secondary)
                     SecureField(
                         controller.isSelectedKeychainPasswordDeferred
-                            ? language.text("Saved in Keychain — click Log in to unlock", "已保存在钥匙串 — 点击登录后解锁")
-                            : language.text("Portal password", "Portal 密码"),
+                            ? language.localized("ui.saved_in_keychain_click_log")
+                            : language.localized("ui.portal_password"),
                         text: $controller.password
                     )
                         .textFieldStyle(.roundedBorder)
@@ -477,17 +461,17 @@ struct ContentView: View {
                         }
                 }
                 HStack(spacing: 8) {
-                    Toggle(language.text("Remember in Keychain", "在钥匙串中记住密码"), isOn: $controller.rememberPassword)
+                    Toggle(language.localized("ui.remember_in_keychain"), isOn: $controller.rememberPassword)
                         .toggleStyle(.checkbox)
                         .disabled(!controller.canEditSelectedProfile)
                         .fixedSize()
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Toggle(language.text("Upload client version", "上传客户端版本号"), isOn: $controller.uploadClientVersion)
+                    Toggle(language.localized("ui.upload_client_version"), isOn: $controller.uploadClientVersion)
                         .toggleStyle(.checkbox)
                         .disabled(!controller.canEditSelectedProfile)
                         .fixedSize()
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Toggle(language.text("Auto reconnect", "网络恢复后自动重连"), isOn: $controller.autoReconnect)
+                    Toggle(language.localized("ui.auto_reconnect"), isOn: $controller.autoReconnect)
                         .toggleStyle(.checkbox)
                         .disabled(!controller.canEditSelectedProfile)
                         .fixedSize()
@@ -499,10 +483,7 @@ struct ContentView: View {
                         .font(.caption2)
                         .foregroundStyle(.orange)
                         .padding(.top, 1)
-                    Text(language.text(
-                        "If saving is enabled, macOS may ask for Keychain access. Choose “Always Allow” once to stop future prompts.",
-                        "启用保存后，macOS 可能会请求访问钥匙串。首次选择“始终允许”，之后不会再重复询问。"
-                    ))
+                    Text(language.localized("ui.if_saving_is_enabled_macos"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -521,7 +502,7 @@ struct ContentView: View {
                         guard let selectedID = controller.selectedProfileID else { return }
                         controller.registerLockedLoginAttempt(for: selectedID)
                     } label: {
-                        Label(language.text("Log in", "登录"), systemImage: "lock.open.fill")
+                        Label(language.localized("ui.log_in"), systemImage: "lock.open.fill")
                             .frame(maxWidth: .infinity)
                             .foregroundStyle(appProminentLabelColor())
                     }
@@ -529,15 +510,12 @@ struct ContentView: View {
                     .controlSize(.large)
                     .opacity(0.42)
                     .accessibilityIdentifier("login-button-locked")
-                    .help(language.text(
-                        "Log in is disabled while another connection is online.",
-                        "已有其他连接在线时，登录按钮不可用。"
-                    ))
+                    .help(language.localized("ui.log_in_is_disabled_while"))
                 } else {
                     Button {
                         controller.connect()
                     } label: {
-                        Label(language.text("Log in", "登录"), systemImage: "lock.open.fill")
+                        Label(language.localized("ui.log_in"), systemImage: "lock.open.fill")
                             .frame(maxWidth: .infinity)
                             .foregroundStyle(appProminentLabelColor())
                     }
@@ -551,7 +529,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(language.text("Checking gateway…", "正在检查网关…"))
+                        Text(language.localized("ui.checking_gateway"))
                     }
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(appProminentLabelColor())
@@ -564,7 +542,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(language.text("Logging in…", "正在登录…"))
+                        Text(language.localized("ui.logging_in"))
                     }
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(appProminentLabelColor())
@@ -578,18 +556,18 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(language.text("Reconnecting…", "正在重连…"))
+                        Text(language.localized("ui.reconnecting"))
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .appSecondaryButton()
                 .controlSize(.large)
-                .help(language.text("Cancel automatic reconnect", "取消自动重连"))
+                .help(language.localized("ui.cancel_automatic_reconnect"))
             case .online, .alreadyOnline:
                 Button {
                     controller.logout()
                 } label: {
-                    Label(language.text("Log out", "退出登录"), systemImage: "rectangle.portrait.and.arrow.right")
+                    Label(language.localized("ui.log_out"), systemImage: "rectangle.portrait.and.arrow.right")
                         .frame(maxWidth: .infinity)
                         .foregroundStyle(appProminentLabelColor())
                 }
@@ -600,7 +578,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(language.text("Logging out…", "正在退出登录…"))
+                        Text(language.localized("ui.logging_out"))
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -618,15 +596,15 @@ struct ContentView: View {
             .controlSize(.large)
             .fixedSize()
             .layoutPriority(1)
-            .help(language.text("Re-run the read-only gateway domain query", "重新运行只读网关域查询"))
+            .help(language.localized("ui.re_run_the_read_only"))
             .disabled(controller.state != .idle || controller.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(.horizontal, 14)
     }
 
     private var statusCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
+        Card(fillHeight: true) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
                     Circle()
                         .fill(statusColor)
@@ -634,29 +612,32 @@ struct ContentView: View {
                         .padding(.top, 4)
                     Text(controller.statusMessage.text(language))
                         .font(.system(size: 13, weight: .medium))
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 if let gateway = controller.gateway {
                     Divider()
-                    infoRow(language.text("Login server", "登录服务器"), gateway.address)
-                    infoRow(language.text("Authentication", "认证方式"), authDescription(gateway.authType))
-                    infoRow(language.text("Password field", "密码字段"), passwordFieldDescription(gateway.passwordEncoding))
-                    infoRow(language.text("Heartbeat interval", "心跳间隔"), gateway.heartbeatDescription(language))
-                    infoRow(language.text("Local interface", "本地接口"), "\(gateway.localIP)\(gateway.localInterface.map { " · \($0)" } ?? "")")
-                    if let mac = gateway.localMAC { infoRow(language.text("Local MAC", "本地 MAC"), mac) }
-                    infoRow(
-                        language.text("Last heartbeat", "上次心跳"),
-                        controller.lastHeartbeat.map {
-                            AppTimeFormat.mediumTime($0)
-                        } ?? language.text("Not yet", "尚未收到")
-                    )
+                    VStack(alignment: .leading, spacing: 7) {
+                        infoRow(language.localized("ui.login_server"), gateway.address)
+                        infoRow(language.localized("ui.authentication"), authDescription(gateway.authType))
+                        infoRow(language.localized("ui.password_field"), passwordFieldDescription(gateway.passwordEncoding))
+                        infoRow(language.localized("ui.heartbeat_interval"), gateway.heartbeatDescription(language))
+                        infoRow(language.localized("ui.local_interface"), "\(gateway.localIP)\(gateway.localInterface.map { " · \($0)" } ?? "")")
+                        if let mac = gateway.localMAC { infoRow(language.localized("ui.local_mac"), mac) }
+                        infoRow(
+                            language.localized("ui.last_heartbeat"),
+                            controller.lastHeartbeat.map {
+                                AppTimeFormat.mediumTime($0)
+                            } ?? language.localized("ui.not_yet")
+                        )
+                    }
                 } else {
                     Divider()
                     gatewayEmptyState
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 202, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -686,13 +667,10 @@ struct ContentView: View {
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.secondary.opacity(0.8))
             }
-            Text(language.text("No gateway details yet", "尚无网关详情"))
+            Text(language.localized("ui.no_gateway_details_yet"))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.secondary)
-            Text(language.text(
-                "Server, authentication and local interface details will appear here after the gateway query or login.",
-                "网关查询或登录后，服务器、认证方式和本地接口详情将显示在这里。"
-            ))
+            Text(language.localized("ui.server_authentication_and_local_interface"))
                 .font(.caption)
                 .foregroundStyle(.secondary.opacity(0.8))
                 .multilineTextAlignment(.center)
@@ -705,20 +683,17 @@ struct ContentView: View {
 
     private func authDescription(_ type: UInt8) -> String {
         switch type {
-        case 0: return language.text("PAP-style Portal v2 (type 0)", "PAP 风格 Portal v2（类型 0）")
-        case 1: return language.text("Portal v2 challenge/auth flow (type 1)", "Portal v2 质询/认证流程（类型 1）")
-        default: return language.text("Type \(type)", "类型 \(type)")
+        case 0: return language.localized("ui.pap_style_portal_v2_type")
+        case 1: return language.localized("ui.portal_v2_challenge_auth_flow")
+        default: return language.localized("ui.type", String(describing: type))
         }
     }
 
     private func passwordFieldDescription(_ encoding: UInt8) -> String {
         if encoding == 0 {
-            return language.text("Plain (protocol encoding flag 0)", "明文（协议编码标志 0）")
+            return language.localized("ui.plain_protocol_encoding_flag_0")
         }
-        return language.text(
-            "TEA-obfuscated (flag \(encoding))",
-            "TEA 混淆（标志 \(encoding)）"
-        )
+        return language.localized("ui.tea_obfuscated_flag", String(describing: encoding))
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
@@ -775,13 +750,13 @@ struct ContentView: View {
     private func activityScopeTitle(_ scope: ActivityScope) -> String {
         switch scope {
         case .all:
-            return language.text("All", "全部")
+            return language.localized("ui.all")
         case .general:
-            return language.text("General", "通用")
+            return language.localized("ui.general")
         case .profile(let id):
             let name = controller.profiles.first(where: { $0.id == id })?.name ?? ""
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? language.text("Unnamed", "未命名") : trimmed
+            return trimmed.isEmpty ? language.localized("routes.unnamed") : trimmed
         }
     }
 
@@ -801,77 +776,48 @@ struct ContentView: View {
             let entries = activityEntries
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    sectionTitle(language.text("ACTIVITY", "活动日志"), systemImage: "list.bullet.rectangle")
+                    sectionTitle(language.localized("ui.activity_2"), systemImage: "list.bullet.rectangle")
                     Spacer()
-                    Text(language.text(
-                        entries.count == 1 ? "1 entry" : "\(entries.count) entries",
-                        "\(entries.count) 条记录"
-                    ))
+                    Text(entries.count == 1
+                         ? language.localized("activity.count.one")
+                         : language.localized("activity.count.other", entries.count))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Button {
                         clearActivityForEffectiveScope()
                     } label: {
-                        Label(language.text("Clear", "清除"), systemImage: "trash")
+                        Label(language.localized("ui.clear"), systemImage: "trash")
                     }
                     .buttonStyle(.borderless)
                     .disabled(entries.isEmpty)
                 }
-                Text(language.text(
-                    "Session events are recorded per connection in memory for this run only. Passwords and verification codes are never logged.",
-                    "会话事件会按连接分别记录，仅在本次运行的内存中保留。密码和验证码绝不会写入日志。"
-                ))
+                Text(language.localized("ui.session_events_are_recorded_per"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if activityScopes.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(activityScopes, id: \.self) { scope in
-                                let selected = scope == effectiveActivityScope
-                                Button {
-                                    activityScope = scope
-                                } label: {
-                                    Text(activityScopeTitle(scope))
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .focusable(false)
-                                .foregroundStyle(appGlassTabForeground(
-                                    selected: selected,
-                                    unselected: Color.secondary,
-                                    legacySelected: .white
-                                ))
-                                .background {
-                                    GlassTabSelectionBackground(
-                                        selected: selected,
-                                        namespace: activityScopeNamespace,
-                                        id: "activity-scope",
-                                        cornerRadius: 13,
-                                        legacyFill: appAccent,
-                                        legacyUnselectedFill: Color.primary.opacity(0.06),
-                                        legacyRadius: 13,
-                                        capsule: true
-                                    )
-                                }
+                    HStack(spacing: 0) {
+                        ViewThatFits(in: .horizontal) {
+                            activityScopeItems
+                                .padding(3)
+                                .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 14, fallbackOpacity: 0)
+                                .animation(.spring(response: 0.32, dampingFraction: 0.82), value: activityScope)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                activityScopeItems
                             }
+                            .padding(3)
+                            .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 14, fallbackOpacity: 0)
+                            .animation(.spring(response: 0.32, dampingFraction: 0.82), value: activityScope)
                         }
-                        .padding(3)
-                        .appGlassGroup(cornerRadius: 16, fallbackCornerRadius: 14, fallbackOpacity: 0)
-                        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: activityScope)
+                        Spacer(minLength: 0)
                     }
-                    .frame(height: 32)
                 }
                 if entries.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "text.alignleft")
                             .font(.system(size: 24))
                             .foregroundStyle(.tertiary)
-                        Text(language.text("No activity yet.", "暂无活动记录。"))
+                        Text(language.localized("ui.no_activity_yet"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -920,6 +866,43 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private var activityScopeItems: some View {
+        HStack(spacing: 4) {
+            ForEach(activityScopes, id: \.self) { scope in
+                let selected = scope == effectiveActivityScope
+                Button {
+                    activityScope = scope
+                } label: {
+                    Text(activityScopeTitle(scope))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .foregroundStyle(appGlassTabForeground(
+                    selected: selected,
+                    unselected: Color.secondary,
+                    legacySelected: .white
+                ))
+                .background {
+                    GlassTabSelectionBackground(
+                        selected: selected,
+                        namespace: activityScopeNamespace,
+                        id: "activity-scope",
+                        cornerRadius: 13,
+                        legacyFill: appAccent,
+                        legacyUnselectedFill: Color.primary.opacity(0.06),
+                        legacyRadius: 13,
+                        capsule: true
+                    )
+                }
+            }
+        }
+    }
+
 }
 
 private struct ToolsView: View {
@@ -936,7 +919,7 @@ private struct ToolsView: View {
     private var language: AppLanguage { languageStore.language }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             stockUninstallerCard
             RouteToolsView()
                 .frame(maxHeight: .infinity)
@@ -947,9 +930,9 @@ private struct ToolsView: View {
             // probes. Scan only after Tools is visible, off the main thread.
             scanStockStatus()
         }
-        .alert(language.text("Uninstall stock iNodeClient?", "卸载原版 iNodeClient？"), isPresented: $showStockUninstallConfirm) {
-            Button(language.text("Uninstall", "卸载"), role: .destructive) { performStockUninstall() }
-            Button(language.text("Cancel", "取消"), role: .cancel) { }
+        .alert(language.localized("ui.uninstall_stock_inodeclient"), isPresented: $showStockUninstallConfirm) {
+            Button(language.localized("ui.uninstall"), role: .destructive) { performStockUninstall() }
+            Button(language.localized("common.cancel"), role: .cancel) { }
         } message: {
             Text(uninstallConfirmationMessage)
         }
@@ -958,7 +941,7 @@ private struct ToolsView: View {
     private var stockUninstallerCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
-                sectionTitle(language.text("UNINSTALL STOCK iNODECLIENT", "卸载原版 iNodeClient"), systemImage: "shippingbox")
+                sectionTitle(language.localized("ui.uninstall_stock_inodeclient_2"), systemImage: "shippingbox")
                 HStack(alignment: .center, spacing: 12) {
                     scanSummary
                     Spacer(minLength: 8)
@@ -968,21 +951,18 @@ private struct ToolsView: View {
                         } label: {
                             Label(
                                 isScanning
-                                    ? language.text("Scanning…", "正在扫描…")
-                                    : language.text("Rescan", "重新扫描"),
+                                    ? language.localized("ui.scanning")
+                                    : language.localized("ui.rescan"),
                                 systemImage: "arrow.clockwise"
                             )
                         }
                         .appSecondaryButton()
                         .controlSize(.small)
-                        .help(language.text(
-                            "Rescan the stock installation and services",
-                            "重新扫描原版安装和服务状态"
-                        ))
+                        .help(language.localized("ui.rescan_the_stock_installation_and"))
 
                         if stockStatus?.isClean == true {
                             Button { } label: {
-                                Label(language.text("Not found", "未发现"), systemImage: "checkmark.circle.fill")
+                                Label(language.localized("ui.not_found"), systemImage: "checkmark.circle.fill")
                                     .foregroundStyle(appProminentLabelColor())
                             }
                             .appProminentButton(tint: onlineGreen)
@@ -992,7 +972,7 @@ private struct ToolsView: View {
                             Button {
                                 showStockUninstallConfirm = true
                             } label: {
-                                Label(language.text("Uninstall", "卸载"), systemImage: "trash")
+                                Label(language.localized("ui.uninstall"), systemImage: "trash")
                                     .foregroundStyle(appProminentLabelColor())
                             }
                             .appProminentButton(tint: destructiveRed)
@@ -1004,7 +984,7 @@ private struct ToolsView: View {
                 if isWorking {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(language.text("Waiting for administrator authorization…", "正在等待管理员授权…"))
+                        Text(language.localized("routes.waiting_for_administrator_authorization"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1035,22 +1015,22 @@ private struct ToolsView: View {
         VStack(alignment: .leading, spacing: 3) {
             if let status = stockStatus {
                 scanLine(
-                    language.text("Installation", "安装状态"),
+                    language.localized("ui.installation"),
                     installationScanSummary(status)
                 )
                 scanLine(
-                    language.text("Services", "服务状态"),
+                    language.localized("ui.services"),
                     serviceScanSummary(status)
                 )
                 scanLine(
-                    language.text("Leftovers", "残留"),
+                    language.localized("ui.leftovers"),
                     leftoverScanSummary(status)
                 )
             } else {
-                let scanning = language.text("Scanning…", "正在扫描…")
-                scanLine(language.text("Installation", "安装状态"), scanning)
-                scanLine(language.text("Services", "服务状态"), scanning)
-                scanLine(language.text("Leftovers", "残留"), scanning)
+                let scanning = language.localized("ui.scanning")
+                scanLine(language.localized("ui.installation"), scanning)
+                scanLine(language.localized("ui.services"), scanning)
+                scanLine(language.localized("ui.leftovers"), scanning)
             }
         }
         .font(.caption2)
@@ -1072,68 +1052,62 @@ private struct ToolsView: View {
     private func installationScanSummary(_ status: StockInstallationStatus) -> String {
         switch (status.appPresent, status.uninstallerPresent) {
         case (true, true):
-            return language.text("App and uninstaller found", "已发现应用和卸载脚本")
+            return language.localized("ui.app_and_uninstaller_found")
         case (true, false):
-            return language.text("App found; uninstaller missing", "发现应用；缺少卸载脚本")
+            return language.localized("ui.app_found_uninstaller_missing")
         case (false, true):
-            return language.text("App missing; uninstaller found", "缺少应用；发现卸载脚本")
+            return language.localized("ui.app_missing_uninstaller_found")
         case (false, false):
-            return language.text("App and uninstaller not found", "未发现应用和卸载脚本")
+            return language.localized("ui.app_and_uninstaller_not_found")
         }
     }
 
     private func serviceScanSummary(_ status: StockInstallationStatus) -> String {
         var parts: [String] = []
         if status.launchDaemonPresent {
-            parts.append(language.text("LaunchDaemon file", "LaunchDaemon 文件"))
+            parts.append(language.localized("cleanup.item.launch_daemon"))
         }
         if status.startupItemPresent {
-            parts.append(language.text("StartupItem", "StartupItem"))
+            parts.append(language.localized("cleanup.item.startup_item"))
         }
+        let listSep = language.localized("common.list_separator")
         if !status.loadedDaemonLabels.isEmpty {
-            parts.append(language.text(
-                "loaded: \(status.loadedDaemonLabels.joined(separator: ", "))",
-                "已加载：\(status.loadedDaemonLabels.joined(separator: "、"))"
+            parts.append(language.localized(
+                "tools.services.loaded",
+                status.loadedDaemonLabels.joined(separator: listSep)
             ))
         }
         if !status.runningProcesses.isEmpty {
-            parts.append(language.text(
-                "running: \(status.runningProcesses.joined(separator: ", "))",
-                "运行中：\(status.runningProcesses.joined(separator: "、"))"
+            parts.append(language.localized(
+                "tools.services.running",
+                status.runningProcesses.joined(separator: listSep)
             ))
         }
         return parts.isEmpty
-            ? language.text("No LaunchDaemon, StartupItem, loaded services or processes", "未发现 LaunchDaemon、StartupItem、已加载服务或进程")
-            : parts.joined(separator: language == .english ? "; " : "；")
+            ? language.localized("ui.no_launchdaemon_startupitem_loaded_services")
+            : parts.joined(separator: language.localized("common.semicolon_separator"))
     }
 
     private func leftoverScanSummary(_ status: StockInstallationStatus) -> String {
         var parts: [String] = []
         if !status.libraryPaths.isEmpty {
-            parts.append(language.text(
-                "\(status.libraryPaths.count) \(status.libraryPaths.count == 1 ? "library" : "libraries")",
-                "\(status.libraryPaths.count) 个库"
-            ))
+            let key = status.libraryPaths.count == 1 ? "tools.leftovers.library_one" : "tools.leftovers.library_other"
+            parts.append(language.localized(key, status.libraryPaths.count))
         }
         if !status.receiptPaths.isEmpty {
-            parts.append(language.text(
-                "\(status.receiptPaths.count) \(status.receiptPaths.count == 1 ? "receipt" : "receipts")",
-                "\(status.receiptPaths.count) 个安装收据"
-            ))
+            let key = status.receiptPaths.count == 1 ? "tools.leftovers.receipt_one" : "tools.leftovers.receipt_other"
+            parts.append(language.localized(key, status.receiptPaths.count))
         }
         if status.configPresent {
-            parts.append(language.text("/etc/iNode config", "/etc/iNode 配置"))
+            parts.append(language.localized("cleanup.item.etc_config"))
         }
         return parts.isEmpty
-            ? language.text("No libraries, receipts or config", "未发现相关库、安装收据或配置")
+            ? language.localized("ui.no_libraries_receipts_or_config")
             : parts.joined(separator: language == .english ? ", " : "、")
     }
 
     private var uninstallConfirmationMessage: String {
-        language.text(
-            "This uses native administrator cleanup to stop the known stock services and remove every detected stock app, service file, library, receipt and config item (without executing vendor scripts or touching generic libraries). Your Portal connections and saved Keychain passwords are kept.",
-            "此操作会以管理员权限直接清理：停止已知原版服务，并移除检测到的原版应用、服务文件、相关库、安装收据和配置（不会执行厂商脚本，也不会触碰通用库）。本应用保存的 Portal 连接和钥匙串密码会保留。"
-        )
+        language.localized("ui.this_uses_native_administrator_cleanup")
     }
 
     private func scanStockStatus(clearMessage: Bool = false) {
@@ -1209,28 +1183,78 @@ private struct ToolsView: View {
             switch result {
             case .success(let detail):
                 statusIsError = false
-                statusMessage = LocalizedMessage(
-                    "Stock iNodeClient cleanup finished. \(detail.english)",
-                    "原版 iNodeClient 清理已完成。\(detail.chinese)"
-                )
-                controller.recordLog(LocalizedMessage(
-                    "Tools: stock iNodeClient cleanup finished; final scan is clean.",
-                    "工具：原版 iNodeClient 清理已完成；最终扫描未发现残留。"
-                ))
+                statusMessage = LocalizedMessage(key: "tools.uninstall.finished", .message(detail))
+                controller.recordLog(LocalizedMessage(key: "tools.log.uninstall_clean"))
             case .failure(let error):
                 statusIsError = true
                 let localized = LocalizedMessage.forError(error)
-                statusMessage = LocalizedMessage(
-                    "Stock iNodeClient uninstall failed: \(localized.english)",
-                    "原版 iNodeClient 卸载失败：\(localized.chinese)"
-                )
-                controller.recordLog(LocalizedMessage(
-                    "Tools: stock iNodeClient uninstall failed: \(localized.english)",
-                    "工具：原版 iNodeClient 卸载失败：\(localized.chinese)"
-                ))
+                statusMessage = LocalizedMessage(key: "tools.uninstall.failed", .message(localized))
+                controller.recordLog(LocalizedMessage(key: "tools.log.uninstall_failed", .message(localized)))
             }
             stockStatus = nil
             scanStockStatus()
+        }
+    }
+}
+
+/// Opens the native macOS Settings window (`⌘,`) from the main header bar.
+private struct SettingsButton: View {
+    let language: AppLanguage
+    let showBadge: Bool
+
+    var body: some View {
+        if #available(macOS 14.0, *) {
+            ModernSettingsButton(language: language, showBadge: showBadge)
+        } else {
+            Button {
+                NSApp.activate(ignoringOtherApps: true)
+                if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
+                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                }
+            } label: {
+                SettingsCogIcon(showBadge: showBadge)
+            }
+            .appSecondaryButton()
+            .controlSize(.large)
+            .help(language.localized("header.settings.help"))
+            .accessibilityLabel(language.localized("header.settings.accessibility"))
+        }
+    }
+}
+
+@available(macOS 14.0, *)
+private struct ModernSettingsButton: View {
+    @Environment(\.openSettings) private var openSettings
+    let language: AppLanguage
+    let showBadge: Bool
+
+    var body: some View {
+        Button {
+            NSApp.activate(ignoringOtherApps: true)
+            openSettings()
+        } label: {
+            SettingsCogIcon(showBadge: showBadge)
+        }
+        .appSecondaryButton()
+        .controlSize(.regular)
+        .help(language.localized("header.settings.help"))
+        .accessibilityLabel(language.localized("header.settings.accessibility"))
+    }
+}
+
+private struct SettingsCogIcon: View {
+    let showBadge: Bool
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Image(systemName: "gearshape")
+                .font(.system(size: 13.5, weight: .medium))
+            if showBadge {
+                Circle()
+                    .fill(appAccent)
+                    .frame(width: 6, height: 6)
+                    .offset(x: 3, y: -2)
+            }
         }
     }
 }

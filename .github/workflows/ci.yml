@@ -33,6 +33,9 @@ jobs:
           sw_vers
           swift --version
 
+      - name: Lint localization bundles
+        run: plutil -lint Sources/InodePortalApp/Resources/*.lproj/Localizable.strings
+
       - name: Run unit tests
         run: swift test
 

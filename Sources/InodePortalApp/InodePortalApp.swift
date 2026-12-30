@@ -5,6 +5,7 @@ import Combine
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var controller: PortalController?
     var languageStore: LanguageStore?
+    var skipQuitConfirmationForUpdate = false
     private var terminating = false
     private var isSystemPoweringOff = false
     private var stateObserver: AnyCancellable?
@@ -110,10 +111,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.standardWindowButton(.zoomButton)?.isEnabled = false
         window.standardWindowButton(.zoomButton)?.isHidden = true
         let compactWindowVersionKey = "compactWindowLayoutVersion"
-        if UserDefaults.standard.integer(forKey: compactWindowVersionKey) < 5 {
-            UserDefaults.standard.set(5, forKey: compactWindowVersionKey)
+        if UserDefaults.standard.integer(forKey: compactWindowVersionKey) < 7 {
+            UserDefaults.standard.set(7, forKey: compactWindowVersionKey)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak window] in
-                window?.setContentSize(NSSize(width: 680, height: 717))
+                window?.setContentSize(NSSize(width: 680, height: 696))
             }
         }
         window.isReleasedWhenClosed = false
@@ -126,9 +127,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
-    /// Developer aid: render this app's own window to a PNG without needing
-    /// Screen Recording permission. Enabled only in DEBUG builds through an
-    /// environment variable and used for visual smoke checks.
     private func writeSnapshot(to path: String) {
         let candidates = NSApp.windows.filter { $0.contentView != nil && $0.frame.height > 200 }
         guard let window = NSApp.keyWindow ?? candidates.first ?? NSApp.windows.first(where: { $0.contentView != nil }),
@@ -166,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var isExternalQuitEvent: Bool {
-        if isSystemPoweringOff { return true }
+        if isSystemPoweringOff || skipQuitConfirmationForUpdate { return true }
         guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
         return event.eventClass == AEEventClass(kCoreEventClass)
             && event.eventID == AEEventID(kAEQuitApplication)
@@ -182,38 +180,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hasLivingConnection = needsLogout || hasConnecting
 
         // Skip confirmation for system/external quit events (macOS restart,
-        // shutdown, overnight auto-update, Dock/scripted Quit) and whenever no
-        // connection is active or connecting.
+        // shutdown, overnight auto-update, Dock/scripted Quit, self-update) and
+        // whenever no connection is active or connecting.
         if !externalQuit && hasLivingConnection {
             let language = languageStore?.language ?? .english
             NSApp.unhide(nil)
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = language.text("Quit iNode Portal?", "退出 iNode Portal？")
+            alert.messageText = language.localized("quit.alert.title")
             if needsLogout {
                 if controller.onlineProfileIDs.count > 1 {
-                    alert.informativeText = language.text(
-                        "Multiple connections are logged in. Quitting will log out all active Portal sessions. To keep them alive, close the window instead — it only hides the app.",
-                        "当前有多个连接在线。退出将注销所有活动 Portal 会话。若要保持连接，请改为关闭窗口 — 关闭只会隐藏应用。"
-                    )
+                    alert.informativeText = language.localized("quit.alert.multiple_online")
                 } else {
-                    alert.informativeText = language.text(
-                        "A Portal connection is active. Quitting will log out all active connections. To keep them alive, close the window instead — it only hides the app.",
-                        "当前存在活动 Portal 连接。退出将注销所有活动连接。若要保持连接，请改为关闭窗口 — 关闭只会隐藏应用。"
-                    )
+                    alert.informativeText = language.localized("quit.alert.single_online")
                 }
             } else {
-                alert.informativeText = language.text(
-                    "A connection attempt is in progress. Quitting will cancel it.",
-                    "正在尝试连接。退出将取消本次连接。"
-                )
+                alert.informativeText = language.localized("quit.alert.connecting")
             }
             let quitTitle = needsLogout
-                ? language.text("Quit and Log Out", "退出并注销")
-                : language.text("Quit", "退出")
+                ? language.localized("quit.alert.quit_and_logout")
+                : language.localized("quit.alert.quit")
             alert.addButton(withTitle: quitTitle)
-            alert.addButton(withTitle: language.text("Cancel", "取消"))
+            alert.addButton(withTitle: language.localized("common.cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         }
 
@@ -249,24 +238,78 @@ struct InodePortalApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var controller = PortalController()
     @StateObject private var languageStore = LanguageStore()
+    @StateObject private var autoRun = AutoRunStore()
+    @StateObject private var updateStore = AppUpdateStore()
 
     var body: some Scene {
         WindowGroup("iNode Portal — Apple Silicon") {
             ContentView()
                 .environmentObject(controller)
                 .environmentObject(languageStore)
+                .environmentObject(autoRun)
+                .environmentObject(updateStore)
+                .environment(\.locale, languageStore.language.locale)
                 .onAppear {
-                    appDelegate.controller = controller
-                    appDelegate.languageStore = languageStore
-                    if controller.state == .idle, controller.gateway == nil {
-                        controller.startInitialConnection()
-                    }
+                    wireAppLifecycle()
                 }
         }
-        .defaultSize(width: 680, height: 717)
+        .defaultSize(width: 680, height: 696)
         .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .newItem) { }
+        }
+
+        Settings {
+            SettingsView()
+                .environmentObject(languageStore)
+                .environmentObject(autoRun)
+                .environmentObject(updateStore)
+        }
+    }
+
+    private func wireAppLifecycle() {
+        appDelegate.controller = controller
+        appDelegate.languageStore = languageStore
+
+        let portalController = controller
+        updateStore.onLog = { [weak portalController] message in
+            portalController?.recordLog(message)
+        }
+        updateStore.isIdleForAutoInstall = { [weak portalController] in
+            guard let portalController else { return false }
+            return !portalController.hasSessionsRequiringLogout && !portalController.hasConnectingSessions
+        }
+        let delegate = appDelegate
+        updateStore.prepareForRelaunch = { [weak portalController, weak delegate] proceed in
+            delegate?.skipQuitConfirmationForUpdate = true
+            guard let portalController, portalController.hasSessionsRequiringLogout else {
+                _ = portalController?.beginLogoutForTermination()
+                proceed()
+                return
+            }
+            _ = portalController.beginLogoutForTermination()
+            var finished = false
+            var cancellable: AnyCancellable?
+            let finish = {
+                guard !finished else { return }
+                finished = true
+                cancellable?.cancel()
+                cancellable = nil
+                proceed()
+            }
+            cancellable = portalController.$hasSessionsRequiringLogout.sink { stillRequiresLogout in
+                if !stillRequiresLogout {
+                    finish()
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                finish()
+            }
+        }
+        updateStore.start()
+
+        if controller.state == .idle, controller.gateway == nil {
+            controller.startInitialConnection()
         }
     }
 }
