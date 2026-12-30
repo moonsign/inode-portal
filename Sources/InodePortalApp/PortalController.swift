@@ -909,10 +909,20 @@ final class PortalController: ObservableObject {
         cacheCurrentPasswordIfKnown()
         syncActiveProfileFields()
         selectedProfileID = id
-        _ = runtime(for: id)
+        let targetRuntime = runtime(for: id)
         loadActiveProfile()
         publishSelectedMirror()
         persistProfiles()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["INODE_SNAPSHOT_OFFLINE"] == "1" {
+            return
+        }
+        #endif
+        if targetRuntime.state == .idle,
+           targetRuntime.gateway == nil,
+           NetworkInfo.parseIPv4(trimmedServer) != nil {
+            probeGateway()
+        }
     }
 
     func addProfile() {
@@ -1175,11 +1185,28 @@ final class PortalController: ObservableObject {
         publish(selectedProfileID)
         let portNumber = UInt16(port) ?? 50200
         let profileID = selectedProfileID
+        let generation = runtime.beginGeneration()
         runtime.operationQueue.async { [weak self, weak runtime] in
+            var client: PortalClient?
             do {
-                let client = try PortalClient(server: server, port: portNumber)
-                let info = try client.discover()
-                client.closeSocket()
+                let newClient = try PortalClient(server: server, port: portNumber)
+                client = newClient
+                let handle = PortalSessionHandle(client: newClient)
+                guard let runtime, runtime.isGenerationCurrent(generation) else {
+                    newClient.closeSocket()
+                    return
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.sessions[profileID] === runtime,
+                          runtime.isGenerationCurrent(generation) else {
+                        handle.requestStop()
+                        return
+                    }
+                    runtime.activeHandle = handle
+                }
+                let info = try newClient.discover()
+                newClient.closeSocket()
+                client = nil
                 let summary = GatewaySummary(address: info.loginEndpoint.address,
                                              authType: info.authType,
                                              passwordEncoding: info.passwordEncodingFlag,
@@ -1190,7 +1217,9 @@ final class PortalController: ObservableObject {
                                              localMAC: info.localNetwork.mac,
                                              domains: info.domains)
                 DispatchQueue.main.async {
-                    guard let self, let runtime, self.sessions[profileID] === runtime else { return }
+                    guard let self, self.sessions[profileID] === runtime,
+                          runtime.isGenerationCurrent(generation) else { return }
+                    runtime.activeHandle = nil
                     runtime.gateway = summary
                     if !summary.domains.contains(where: { $0.id == runtime.selectedDomain }) {
                         if let preferred = info.defaultDomain,
@@ -1213,9 +1242,12 @@ final class PortalController: ObservableObject {
                     self.publish(profileID)
                 }
             } catch {
+                client?.closeSocket()
                 let localized = LocalizedMessage.forError(error)
                 DispatchQueue.main.async {
-                    guard let self, let runtime, self.sessions[profileID] === runtime else { return }
+                    guard let self, let runtime, self.sessions[profileID] === runtime,
+                          runtime.isGenerationCurrent(generation) else { return }
+                    runtime.activeHandle = nil
                     runtime.gateway = nil
                     runtime.state = .idle
                     runtime.statusMessage = LocalizedMessage(
