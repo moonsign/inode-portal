@@ -6,13 +6,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var controller: PortalController?
     var languageStore: LanguageStore?
     private var terminating = false
+    private var isSystemPoweringOff = false
     private var stateObserver: AnyCancellable?
     private var retainedWindow: NSWindow?
     private var closeObserver: NSObjectProtocol?
+    private var powerOffObserver: NSObjectProtocol?
+
+    deinit {
+        if let closeObserver {
+            NotificationCenter.default.removeObserver(closeObserver)
+        }
+        if let powerOffObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(powerOffObserver)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        powerOffObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.isSystemPoweringOff = true
+        }
         #if DEBUG
         if ProcessInfo.processInfo.environment["INODE_SNAPSHOT_DARK"] == "1" {
             NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -147,50 +165,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    private var isExternalQuitEvent: Bool {
+        if isSystemPoweringOff { return true }
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        return event.eventClass == AEEventClass(kCoreEventClass)
+            && event.eventID == AEEventID(kAEQuitApplication)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let controller else { return .terminateNow }
         if terminating { return .terminateLater }
 
-        let language = languageStore?.language ?? .english
+        let externalQuit = isExternalQuitEvent
         let needsLogout = controller.hasSessionsRequiringLogout
         let hasConnecting = controller.hasConnectingSessions
-        NSApp.unhide(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = language.text("Quit iNode Portal?", "退出 iNode Portal？")
-        if needsLogout {
-            if controller.onlineProfileIDs.count > 1 {
-                alert.informativeText = language.text(
-                    "Multiple connections are logged in. Quitting will log out all active Portal sessions. To keep them alive, close the window instead — it only hides the app.",
-                    "当前有多个连接在线。退出将注销所有活动 Portal 会话。若要保持连接，请改为关闭窗口 — 关闭只会隐藏应用。"
-                )
+        let hasLivingConnection = needsLogout || hasConnecting
+
+        // Skip confirmation for system/external quit events (macOS restart,
+        // shutdown, overnight auto-update, Dock/scripted Quit) and whenever no
+        // connection is active or connecting.
+        if !externalQuit && hasLivingConnection {
+            let language = languageStore?.language ?? .english
+            NSApp.unhide(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = language.text("Quit iNode Portal?", "退出 iNode Portal？")
+            if needsLogout {
+                if controller.onlineProfileIDs.count > 1 {
+                    alert.informativeText = language.text(
+                        "Multiple connections are logged in. Quitting will log out all active Portal sessions. To keep them alive, close the window instead — it only hides the app.",
+                        "当前有多个连接在线。退出将注销所有活动 Portal 会话。若要保持连接，请改为关闭窗口 — 关闭只会隐藏应用。"
+                    )
+                } else {
+                    alert.informativeText = language.text(
+                        "A Portal connection is active. Quitting will log out all active connections. To keep them alive, close the window instead — it only hides the app.",
+                        "当前存在活动 Portal 连接。退出将注销所有活动连接。若要保持连接，请改为关闭窗口 — 关闭只会隐藏应用。"
+                    )
+                }
             } else {
                 alert.informativeText = language.text(
-                    "A Portal connection is active. Quitting will log out all active connections. To keep them alive, close the window instead — it only hides the app.",
-                    "当前存在活动 Portal 连接。退出将注销所有活动连接。若要保持连接，请改为关闭窗口 — 关闭只会隐藏应用。"
+                    "A connection attempt is in progress. Quitting will cancel it.",
+                    "正在尝试连接。退出将取消本次连接。"
                 )
             }
-        } else if hasConnecting {
-            alert.informativeText = language.text(
-                "A connection attempt is in progress. Quitting will cancel it.",
-                "正在尝试连接。退出将取消本次连接。"
-            )
-        } else {
-            alert.informativeText = language.text(
-                "Closing the window only hides the app. Quitting ends the application completely.",
-                "关闭窗口只会隐藏应用；退出将完全结束应用。"
-            )
+            let quitTitle = needsLogout
+                ? language.text("Quit and Log Out", "退出并注销")
+                : language.text("Quit", "退出")
+            alert.addButton(withTitle: quitTitle)
+            alert.addButton(withTitle: language.text("Cancel", "取消"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         }
-        let quitTitle: String
-        if needsLogout {
-            quitTitle = language.text("Quit and Log Out", "退出并注销")
-        } else {
-            quitTitle = language.text("Quit", "退出")
-        }
-        alert.addButton(withTitle: quitTitle)
-        alert.addButton(withTitle: language.text("Cancel", "取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
 
         if controller.hasSessionsRequiringLogout {
             terminating = true
@@ -202,7 +227,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSApp.reply(toApplicationShouldTerminate: true)
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            // Keep external/system quits responsive so macOS restarts and
+            // overnight auto-updates are never delayed if the network is down.
+            let logoutTimeout: TimeInterval = externalQuit ? 3 : 10
+            DispatchQueue.main.asyncAfter(deadline: .now() + logoutTimeout) { [weak self] in
                 if self?.terminating == true {
                     self?.terminating = false
                     self?.stateObserver = nil
@@ -211,9 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return .terminateLater
         }
-        if controller.hasConnectingSessions {
-            _ = controller.beginLogoutForTermination()
-        }
+        _ = controller.beginLogoutForTermination()
         return .terminateNow
     }
 }

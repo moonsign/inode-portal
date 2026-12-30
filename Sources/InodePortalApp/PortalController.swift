@@ -1070,7 +1070,7 @@ final class PortalController: ObservableObject {
             $0.state == .online || $0.state == .alreadyOnline || $0.state == .loggingOut
         })
         hasConnectingSessions = sessions.values.contains(where: {
-            $0.state == .connecting || $0.state == .reconnecting || $0.state == .probing
+            $0.state == .connecting || $0.state == .reconnecting
         })
     }
 
