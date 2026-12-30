@@ -18,7 +18,12 @@ BIN_DIR="$(TMPDIR="$ROOT/.build/tmp/" CLANG_MODULE_CACHE_PATH="$ROOT/.build/modu
 PROBE="$ROOT/dist/inode-portal-probe-arm64"
 cp "$BIN_DIR/inode-portal-probe" "$PROBE"
 strip -x "$PROBE"
-codesign --force --options runtime --sign - "$PROBE" >/dev/null
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+PROBE_SIGN_ARGS=(--force --options runtime --sign "$CODESIGN_IDENTITY")
+if [[ "$CODESIGN_IDENTITY" == *"Developer ID"* ]]; then
+    PROBE_SIGN_ARGS+=(--timestamp)
+fi
+codesign "${PROBE_SIGN_ARGS[@]}" "$PROBE" >/dev/null
 
 (
     cd "$ROOT/dist"

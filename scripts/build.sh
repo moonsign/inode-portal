@@ -46,13 +46,20 @@ done
 
 xattr -cr "$STAGING" 2>/dev/null || true
 xattr -d com.apple.FinderInfo "$STAGING" 2>/dev/null || true
-# An ad-hoc signature's default designated requirement is its CDHash, which
-# changes on every rebuild and makes macOS treat each build as a new app for
-# Keychain ACLs ("Always Allow" forgets it). Anchor the local signature to the
-# stable bundle identifier instead so the saved-password item keeps its ACL.
-REQUIREMENT='=designated => identifier "dev.inodeportal.app"'
-codesign --force --options runtime --sign - --identifier dev.inodeportal.app --requirements "$REQUIREMENT" "$STAGING/Contents/MacOS/InodePortalApp" >/dev/null
-codesign --force --options runtime --sign - --identifier dev.inodeportal.app --requirements "$REQUIREMENT" "$STAGING" >/dev/null
+
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+SIGN_ARGS=(--force --options runtime --sign "$CODESIGN_IDENTITY" --identifier dev.inodeportal.app)
+if [ "$CODESIGN_IDENTITY" = "-" ]; then
+    # An ad-hoc signature's default designated requirement is its CDHash, which
+    # changes on every rebuild and makes macOS treat each build as a new app for
+    # Keychain ACLs ("Always Allow" forgets it). Anchor the local signature to
+    # the stable bundle identifier instead.
+    SIGN_ARGS+=(--requirements '=designated => identifier "dev.inodeportal.app"')
+elif [[ "$CODESIGN_IDENTITY" == *"Developer ID"* ]]; then
+    SIGN_ARGS+=(--timestamp)
+fi
+codesign "${SIGN_ARGS[@]}" "$STAGING/Contents/MacOS/InodePortalApp" >/dev/null
+codesign "${SIGN_ARGS[@]}" "$STAGING" >/dev/null
 codesign --verify --deep --strict --verbose=2 "$STAGING" 2>&1 | tail -2
 
 # Publish the already-signed bundle. Signing in a temporary directory avoids

@@ -20,6 +20,16 @@ An independent, native **arm64** macOS client for the H3C iNode **Portal v2** pr
 
 ## Install
 
+### Option 1 — Verified one-command install (recommended, no Gatekeeper popup)
+
+Downloads the latest arm64 release from GitHub Releases over HTTPS, verifies `SHA256SUMS.txt` and code signature, and installs into `/Applications`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/moonsign/inode-portal/main/scripts/install.sh | bash
+```
+
+### Option 2 — Manual download or build from source
+
 Download the latest `iNode-Portal-*-arm64.zip` from [GitHub Releases](https://github.com/moonsign/inode-portal/releases), or build from source:
 
 ```sh
@@ -30,18 +40,20 @@ cd inode-portal
 ./scripts/package.sh
 ```
 
-To install the app:
+To install manually:
 
 1. Copy `dist/iNode Portal.app` (or unzip `dist/iNode-Portal-*-arm64.zip`) into `/Applications`.
-2. Because the app is ad-hoc signed and not notarized, open it once via **Right-click → Open**, or clear quarantine if downloaded:
+2. Because releases are ad-hoc signed and not notarized, clear the browser quarantine attribute if downloaded in a browser:
    ```sh
    xattr -dr com.apple.quarantine "/Applications/iNode Portal.app"
    ```
+   Or via the macOS 15+ (Sequoia and later) UI: double-click the app once, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway**.
 
 ### Other commands
 
 ```sh
 ./scripts/build.sh                                          # Build dist/iNode Portal.app only
+CODESIGN_IDENTITY="My Signing Cert" ./scripts/build.sh      # Sign with a local or Developer ID certificate
 swift test                                                  # Run unit tests
 ./dist/inode-portal-probe-arm64 domains <portal-server>     # Read-only CLI domain query
 ```
