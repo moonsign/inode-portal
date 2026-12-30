@@ -372,8 +372,12 @@ public final class PortalClient {
                 switch packet.kind {
                 case 118:
                     throw PortalError.forcedOffline
-                case 121, 127, 129:
+                case 121, 127:
                     throw PortalError.additionalVerificationRequired(packet.kind)
+                case 129:
+                    // Unsolicited CAMS/EAD notification push (doCamsNotify in
+                    // stock E0660); one-way info packet with no reply required.
+                    continue
                 case 105:
                     guard packet.serial == serial else { continue }
                     guard packet.error == 0 else { throw PortalError.heartbeatRejected(packet.error) }
@@ -581,8 +585,12 @@ public final class PortalClient {
             switch packet.kind {
             case 118:
                 throw PortalError.forcedOffline
-            case 121, 127, 129:
+            case 121, 127:
                 throw PortalError.additionalVerificationRequired(packet.kind)
+            case 129:
+                // Unsolicited CAMS/EAD notification push; ignore and keep
+                // waiting for the expected response packet.
+                continue
             case expectedKind:
                 guard packet.serial == serial else { continue }
                 return packet

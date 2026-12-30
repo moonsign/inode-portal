@@ -68,6 +68,7 @@ private final class MockPortalGateway {
     let heartbeatAttr111: UInt8?
     let dropFirstHeartbeat: Bool
     let secondHeartbeatDelaySeconds: TimeInterval
+    let sendNotify129: Bool
     private let running = Flag()
     private var thread: Thread?
     private(set) var heartbeatCount = 0
@@ -87,7 +88,8 @@ private final class MockPortalGateway {
          logoutReplyDelaySeconds: TimeInterval = 0,
          heartbeatAttr111: UInt8? = nil,
          dropFirstHeartbeat: Bool = false,
-         secondHeartbeatDelaySeconds: TimeInterval = 0) throws {
+         secondHeartbeatDelaySeconds: TimeInterval = 0,
+         sendNotify129: Bool = false) throws {
         self.ip = ip
         self.rejectLoginCode = rejectLoginCode
         self.expectUploadClientVersion = uploadClientVersion
@@ -98,6 +100,7 @@ private final class MockPortalGateway {
         self.heartbeatAttr111 = heartbeatAttr111
         self.dropFirstHeartbeat = dropFirstHeartbeat
         self.secondHeartbeatDelaySeconds = secondHeartbeatDelaySeconds
+        self.sendNotify129 = sendNotify129
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { throw NSError(domain: "mock", code: 1) }
         self.fd = fd
@@ -217,6 +220,11 @@ private final class MockPortalGateway {
                     PortalAttribute(type: 125, value: Data([1])),
                     PortalAttribute(type: 10, value: Data(ip)),
                 ]
+                if sendNotify129 {
+                    try reply(kind: 129, authType: 1, serial: packet.serial, attrs: [
+                        PortalAttribute(type: 33, value: Data([1, 2, 0, 0])),
+                    ], to: addr)
+                }
                 try reply(kind: 101, authType: 1, serial: packet.serial, attrs: attrs, to: addr)
             case 104:
                 heartbeatCount += 1
@@ -233,6 +241,11 @@ private final class MockPortalGateway {
                 ]
                 if let attr111 = heartbeatAttr111 {
                     attrs.append(PortalAttribute(type: 111, value: Data([attr111])))
+                }
+                if sendNotify129 {
+                    try reply(kind: 129, authType: 1, serial: packet.serial, attrs: [
+                        PortalAttribute(type: 33, value: Data([1, 2, 0, 0])),
+                    ], to: addr)
                 }
                 try reply(kind: 105, authType: 1, serial: packet.serial, attrs: attrs, to: addr)
             case 102:
@@ -552,5 +565,39 @@ final class MockGatewayTests: XCTestCase {
         wait(for: [ackSeen, finished], timeout: 5)
         XCTAssertTrue(errors.values.isEmpty, "\(errors.values)")
         XCTAssertEqual(gateway.heartbeatCount, 2)
+    }
+
+    func testServerNotifyPacket129IsIgnoredDuringLoginAndHeartbeat() throws {
+        let local = try NetworkInfo.resolve(toward: "127.0.0.1", port: 50200)
+        let gateway = try MockPortalGateway(ip: local.ipBytes, sendNotify129: true)
+        gateway.start()
+        defer { gateway.stop() }
+
+        let client = try PortalClient(server: local.ip, port: gateway.port)
+        defer { client.closeSocket() }
+        _ = try client.discover()
+        _ = try client.login(username: "example-user", password: "example-password")
+
+        let stopFlag = Flag()
+        let ackSeen = expectation(description: "heartbeat acknowledged after type 129 push")
+        let finished = expectation(description: "heartbeat loop finished")
+        let errors = ResultBox()
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try client.runHeartbeat(stop: { stopFlag.value }, onHeartbeat: { _ in
+                    ackSeen.fulfill()
+                    stopFlag.set(true)
+                })
+            } catch {
+                errors.append("\(error)")
+            }
+            finished.fulfill()
+        }
+
+        wait(for: [ackSeen, finished], timeout: 5)
+        XCTAssertTrue(errors.values.isEmpty, "\(errors.values)")
+        try client.logout()
+        XCTAssertTrue(gateway.sawLogout)
     }
 }
