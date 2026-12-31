@@ -7,19 +7,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var languageStore: LanguageStore?
     var skipQuitConfirmationForUpdate = false
     private var terminating = false
+    private var isShowingQuitAlert = false
     private var isSystemPoweringOff = false
     private var stateObserver: AnyCancellable?
+    private var terminateTimeoutTimer: Timer?
+    private var finishDeferredTermination: (() -> Void)?
     var idleAutoInstallObserver: AnyCancellable?
     private var retainedWindow: NSWindow?
     private var closeObserver: NSObjectProtocol?
     private var powerOffObserver: NSObjectProtocol?
 
     deinit {
+        terminateTimeoutTimer?.invalidate()
+        finishDeferredTermination = nil
         if let closeObserver {
             NotificationCenter.default.removeObserver(closeObserver)
         }
         if let powerOffObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(powerOffObserver)
+        }
+    }
+
+    func prepareToTerminateForUpdate() {
+        skipQuitConfirmationForUpdate = true
+        if isShowingQuitAlert {
+            NSApp.stopModal(withCode: .alertFirstButtonReturn)
+        } else if terminating {
+            finishDeferredTermination?()
+        } else if NSApp.modalWindow != nil {
+            NSApp.abortModal()
         }
     }
 
@@ -234,33 +250,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 : language.localized("quit.alert.quit")
             alert.addButton(withTitle: quitTitle)
             alert.addButton(withTitle: language.localized("common.cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+            isShowingQuitAlert = true
+            let response = alert.runModal()
+            isShowingQuitAlert = false
+            guard response == .alertFirstButtonReturn else {
+                skipQuitConfirmationForUpdate = false
+                return .terminateCancel
+            }
         }
 
-        if controller.hasSessionsRequiringLogout {
-            terminating = true
+        // Self-update already ran its bounded logout in prepareForRelaunch;
+        // terminate immediately so apply-update.sh can swap the bundle without
+        // waiting on a second logout cycle.
+        if skipQuitConfirmationForUpdate {
             _ = controller.beginLogoutForTermination()
-            stateObserver = controller.$hasSessionsRequiringLogout.sink { [weak self] stillRequiresLogout in
-                if !stillRequiresLogout, self?.terminating == true {
-                    self?.terminating = false
-                    self?.stateObserver = nil
-                    NSApp.reply(toApplicationShouldTerminate: true)
-                }
-            }
-            // Keep external/system quits responsive so macOS restarts and
-            // overnight auto-updates are never delayed if the network is down.
-            let logoutTimeout: TimeInterval = externalQuit ? 3 : 10
-            DispatchQueue.main.asyncAfter(deadline: .now() + logoutTimeout) { [weak self] in
-                if self?.terminating == true {
-                    self?.terminating = false
-                    self?.stateObserver = nil
-                    NSApp.reply(toApplicationShouldTerminate: true)
-                }
-            }
-            return .terminateLater
+            return .terminateNow
         }
+
         _ = controller.beginLogoutForTermination()
-        return .terminateNow
+        guard controller.hasSessionsRequiringLogout else {
+            return .terminateNow
+        }
+
+        terminating = true
+        let finishTermination: () -> Void = { [weak self] in
+            guard let self, self.terminating else { return }
+            self.terminating = false
+            self.stateObserver = nil
+            self.terminateTimeoutTimer?.invalidate()
+            self.terminateTimeoutTimer = nil
+            self.finishDeferredTermination = nil
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        finishDeferredTermination = finishTermination
+        stateObserver = controller.$hasSessionsRequiringLogout
+            .dropFirst()
+            .sink { stillRequiresLogout in
+                if !stillRequiresLogout {
+                    finishTermination()
+                }
+            }
+        // Keep external/system quits responsive so macOS restarts and
+        // overnight auto-updates are never delayed if the network is down.
+        // Schedule on RunLoop.main (.common) rather than DispatchQueue.main
+        // so the timeout still fires during AppKit's modal termination loop.
+        let logoutTimeout: TimeInterval = externalQuit ? 3 : 10
+        let timer = Timer(timeInterval: logoutTimeout, repeats: false) { _ in
+            finishTermination()
+        }
+        terminateTimeoutTimer?.invalidate()
+        terminateTimeoutTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        return .terminateLater
     }
 }
 
@@ -406,15 +447,18 @@ struct InodePortalApp: App {
             }
         }
         updateStore.onWillTerminateForUpdate = { [weak delegate] in
-            delegate?.skipQuitConfirmationForUpdate = true
+            delegate?.prepareToTerminateForUpdate()
         }
         updateStore.prepareForRelaunch = { [weak portalController] proceed in
-            guard let portalController, portalController.hasSessionsRequiringLogout else {
-                _ = portalController?.beginLogoutForTermination()
+            guard let portalController else {
                 proceed()
                 return
             }
             _ = portalController.beginLogoutForTermination()
+            guard portalController.hasSessionsRequiringLogout else {
+                proceed()
+                return
+            }
             var finished = false
             var cancellable: AnyCancellable?
             let finish = {
@@ -424,11 +468,13 @@ struct InodePortalApp: App {
                 cancellable = nil
                 proceed()
             }
-            cancellable = portalController.$hasSessionsRequiringLogout.sink { stillRequiresLogout in
-                if !stillRequiresLogout {
-                    finish()
+            cancellable = portalController.$hasSessionsRequiringLogout
+                .dropFirst()
+                .sink { stillRequiresLogout in
+                    if !stillRequiresLogout {
+                        finish()
+                    }
                 }
-            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 finish()
             }

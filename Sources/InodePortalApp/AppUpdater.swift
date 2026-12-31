@@ -552,21 +552,35 @@ final class AppUpdateStore: NSObject, ObservableObject {
                 exit 1
             fi
 
+            relaunch_target() {
+                if [ -d "$TARGET_APP" ]; then
+                    if /bin/ps -eo command= | /usr/bin/grep -Fqx "$TARGET_APP/Contents/MacOS/InodePortalApp"; then
+                        /usr/bin/open "$TARGET_APP" 2>/dev/null || true
+                    else
+                        /usr/bin/open -n "$TARGET_APP" 2>/dev/null || true
+                    fi
+                fi
+            }
+
+            rm -rf "$BACKUP_APP" 2>/dev/null || true
             if ! mv "$TARGET_APP" "$BACKUP_APP"; then
                 rm -rf "$STAGE_DIR" 2>/dev/null || true
+                relaunch_target
                 exit 1
             fi
 
             if ! mv "$STAGED_APP" "$TARGET_APP"; then
+                rm -rf "$TARGET_APP" 2>/dev/null || true
                 mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
                 rm -rf "$STAGE_DIR" 2>/dev/null || true
+                relaunch_target
                 exit 1
             fi
 
             rm -rf "$BACKUP_APP" 2>/dev/null || true
             /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
             rm -rf "$STAGE_DIR" 2>/dev/null || true
-            /usr/bin/open "$TARGET_APP"
+            relaunch_target
             """
             try scriptBody.write(to: helperScript, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helperScript.path)
@@ -590,7 +604,16 @@ final class AppUpdateStore: NSObject, ObservableObject {
                     do {
                         try process.run()
                         self.onWillTerminateForUpdate?()
-                        NSApp.terminate(nil)
+                        // Schedule terminate on the main RunLoop in `.common`
+                        // modes (outside DispatchQueue.main) so active menus or
+                        // modal loops cannot starve termination and AppKit's
+                        // termination loop cannot deadlock DispatchQueue.main.
+                        NSApp.perform(
+                            #selector(NSApplication.terminate(_:)),
+                            with: nil,
+                            afterDelay: 0,
+                            inModes: [.common]
+                        )
                     } catch {
                         cleanupOnFailure()
                         self.state = .failed(LocalizedMessage(key: "update.error.launch_helper_failed", .string(error.localizedDescription)))
