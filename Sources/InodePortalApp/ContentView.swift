@@ -60,10 +60,15 @@ struct ContentView: View {
     @Namespace private var profileBarScrollNamespace
     @Namespace private var activityScopeNamespace
     @Namespace private var activityScopeScrollNamespace
+    private struct ProfileHoverToken: Equatable {
+        let profileID: UUID
+        let source: ObjectIdentifier
+    }
+
     @State private var activityScope: ActivityScope = .all
     @State private var pendingDeleteProfileID: UUID?
-    @State private var hoveredProfileID: UUID?
-    @State private var hoveredCloseProfileID: UUID?
+    @State private var hoveredProfile: ProfileHoverToken?
+    @State private var hoveredCloseProfile: ProfileHoverToken?
 
     private var language: AppLanguage { languageStore.language }
 
@@ -175,15 +180,23 @@ struct ContentView: View {
             }
             Spacer(minLength: 0)
         }
-        .alert(language.localized("ui.remove_this_connection"), isPresented: showDeleteConfirmation) {
+        .alert(
+            language.localized("ui.remove_this_connection"),
+            isPresented: showDeleteConfirmation,
+            presenting: pendingDeleteProfileID
+        ) { profileID in
             Button(language.localized("ui.remove"), role: .destructive) {
-                if let id = pendingDeleteProfileID {
-                    controller.deleteProfile(id)
+                controller.deleteProfile(profileID)
+                if hoveredProfile?.profileID == profileID {
+                    hoveredProfile = nil
+                }
+                if hoveredCloseProfile?.profileID == profileID {
+                    hoveredCloseProfile = nil
                 }
                 pendingDeleteProfileID = nil
             }
             Button(language.localized("common.cancel"), role: .cancel) { }
-        } message: {
+        } message: { _ in
             Text(language.localized("ui.only_this_app_s_saved"))
         }
     }
@@ -200,8 +213,9 @@ struct ContentView: View {
             ForEach(controller.profiles) { profile in
                 let isSelected = controller.selectedProfileID == profile.id
                 let canDelete = controller.canDeleteProfile(profile.id)
-                let showClose = canDelete && hoveredProfileID == profile.id
-                HStack(spacing: 5) {
+                let showClose = canDelete && hoveredProfile?.profileID == profile.id
+                let isHoveringClose = hoveredCloseProfile?.profileID == profile.id
+                HStack(spacing: 0) {
                     ZStack {
                         if showClose {
                             Button {
@@ -209,11 +223,11 @@ struct ContentView: View {
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(hoveredCloseProfileID == profile.id ? destructiveRed : Color.secondary)
+                                    .foregroundStyle(isHoveringClose ? destructiveRed : Color.secondary)
                                     .frame(width: 16, height: 16)
                                     .background(
                                         Circle().fill(
-                                            hoveredCloseProfileID == profile.id
+                                            isHoveringClose
                                                 ? destructiveRed.opacity(0.16)
                                                 : Color.primary.opacity(0.10)
                                         )
@@ -222,25 +236,41 @@ struct ContentView: View {
                             }
                             .buttonStyle(.plain)
                             .focusable(false)
-                            .onHover { hovering in
-                                hoveredCloseProfileID = hovering ? profile.id : (hoveredCloseProfileID == profile.id ? nil : hoveredCloseProfileID)
+                            .appOnHoverSource { hovering, source in
+                                if hovering {
+                                    hoveredCloseProfile = ProfileHoverToken(profileID: profile.id, source: source)
+                                } else if hoveredCloseProfile == ProfileHoverToken(profileID: profile.id, source: source) {
+                                    hoveredCloseProfile = nil
+                                }
                             }
                             .help(language.localized("ui.remove_this_connection_2"))
                             .accessibilityLabel(language.localized("ui.remove_this_connection_2"))
                             .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                        } else if profile.id == controller.defaultProfileID {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(profileStatusColor(profile.id))
-                                .accessibilityLabel(language.localized("ui.default_connection"))
                         } else {
-                            Circle()
-                                .fill(profileStatusColor(profile.id))
-                                .frame(width: 6, height: 6)
-                                .accessibilityHidden(true)
+                            Button {
+                                controller.selectProfile(profile.id)
+                            } label: {
+                                Group {
+                                    if profile.id == controller.defaultProfileID {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(profileStatusColor(profile.id))
+                                    } else {
+                                        Circle()
+                                            .fill(profileStatusColor(profile.id))
+                                            .frame(width: 6, height: 6)
+                                    }
+                                }
+                                .frame(width: 16, height: 24)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .focusable(false)
+                            .accessibilityHidden(true)
+                            .disabled(!controller.canModifyProfiles && !isSelected)
                         }
                     }
-                    .frame(width: 16, height: 16)
+                    .frame(width: 16, height: 24)
 
                     Button {
                         controller.selectProfile(profile.id)
@@ -248,16 +278,25 @@ struct ContentView: View {
                         Text(profile.name.isEmpty ? language.localized("routes.unnamed") : profile.name)
                             .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
+                            .padding(.leading, 5)
+                            .padding(.trailing, 10)
                             .frame(maxHeight: .infinity)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .focusable(false)
                     .disabled(!controller.canModifyProfiles && !isSelected)
+                    .accessibilityValue(profile.id == controller.defaultProfileID ? language.localized("ui.default_connection") : "")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .modifier(OptionalRemoveAccessibilityAction(
+                        enabled: canDelete,
+                        label: language.localized("ui.remove_this_connection_2")
+                    ) {
+                        pendingDeleteProfileID = profile.id
+                    })
                 }
                 .frame(height: 24)
                 .padding(.leading, 4)
-                .padding(.trailing, 10)
                 .foregroundStyle(appGlassTabForeground(
                     selected: isSelected,
                     unselected: Color.secondary,
@@ -275,26 +314,24 @@ struct ContentView: View {
                     )
                 }
                 .contentShape(Capsule())
-                .onTapGesture {
-                    guard controller.canModifyProfiles || isSelected else { return }
-                    controller.selectProfile(profile.id)
-                }
-                .onHover { hovering in
+                .appOnHoverSource { hovering, source in
                     withAnimation(.easeOut(duration: 0.14)) {
+                        let token = ProfileHoverToken(profileID: profile.id, source: source)
                         if hovering {
-                            hoveredProfileID = profile.id
-                        } else if hoveredProfileID == profile.id {
-                            hoveredProfileID = nil
-                            if hoveredCloseProfileID == profile.id {
-                                hoveredCloseProfileID = nil
+                            hoveredProfile = token
+                        } else if hoveredProfile == token {
+                            hoveredProfile = nil
+                            if hoveredCloseProfile?.profileID == profile.id {
+                                hoveredCloseProfile = nil
                             }
                         }
                     }
                 }
-                .accessibilityAction(named: language.localized("ui.remove_this_connection_2")) {
-                    if controller.canDeleteProfile(profile.id) {
+                .contextMenu {
+                    Button(language.localized("ui.remove_this_connection_2"), role: .destructive) {
                         pendingDeleteProfileID = profile.id
                     }
+                    .disabled(!canDelete)
                 }
             }
             Button {
@@ -1292,6 +1329,21 @@ func sectionTitle(_ text: String, systemImage: String) -> some View {
         .kerning(0.8)
 }
 
+private struct OptionalRemoveAccessibilityAction: ViewModifier {
+    let enabled: Bool
+    let label: String
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: label, action)
+        } else {
+            content
+        }
+    }
+}
+
 struct Card<Content: View>: View {
     private let content: Content
     private let fillHeight: Bool
@@ -1315,7 +1367,11 @@ struct Card<Content: View>: View {
                         .glassEffect(.regular, in: shape)
                         .clipShape(shape)
                 }
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                .overlay(
+                    shape
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
         } else {
             legacyCard
         }
@@ -1335,6 +1391,7 @@ struct Card<Content: View>: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    .allowsHitTesting(false)
             )
     }
 }

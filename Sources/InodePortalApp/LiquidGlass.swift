@@ -104,7 +104,11 @@ private struct AppGlassGroupModifier: ViewModifier {
                         .glassEffect(.regular, in: shape)
                         .clipShape(shape)
                 }
-                .overlay(shape.strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 1))
+                .overlay(
+                    shape
+                        .strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
                 .shadow(color: Color.black.opacity(shadowOpacity), radius: prominence == .primary ? 4 : 2.5, x: 0, y: 1)
         } else {
             content.background(
@@ -257,5 +261,207 @@ struct LiquidGlassBackdrop: View {
     var body: some View {
         Color(nsColor: .windowBackgroundColor)
             .ignoresSafeArea()
+    }
+}
+
+extension View {
+    /// Reliable AppKit-backed hover tracking (`NSTrackingArea`) that does not
+    /// intercept clicks and still fires inside Liquid Glass / `ViewThatFits`
+    /// hierarchies on macOS 26+.
+    func appOnHover(_ perform: @escaping (Bool) -> Void) -> some View {
+        appOnHoverSource { hovering, _ in perform(hovering) }
+    }
+
+    func appOnHoverSource(_ perform: @escaping (Bool, ObjectIdentifier) -> Void) -> some View {
+        overlay(
+            AppHoverTrackingView(onHoverChanged: perform)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        )
+    }
+}
+
+private final class AppHoverTrackingNSView: NSView {
+    var onHoverChanged: ((Bool, ObjectIdentifier) -> Void)?
+    private var trackingArea: NSTrackingArea?
+    private var observers: [NSObjectProtocol] = []
+    private var desiredHovering = false
+    private var deliveredHovering = false
+    private var pendingDelivery: DispatchWorkItem?
+    private var isTornDown = false
+
+    deinit {
+        pendingDelivery?.cancel()
+        removeObservers()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func isAccessibilityElement() -> Bool {
+        false
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+            trackingArea = nil
+        }
+        guard window != nil else {
+            setHovering(false, async: true)
+            return
+        }
+        let inside = isPointerCurrentlyInside()
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+        if inside {
+            options.insert(.assumeInside)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: options,
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+        setHovering(inside, async: true)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow !== window {
+            removeObservers()
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+                trackingArea = nil
+            }
+        }
+        if newWindow == nil {
+            setHovering(false, async: true)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        installObservers(for: window)
+        updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard window?.attachedSheet == nil else { return }
+        setHovering(true, async: false)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHovering(false, async: false)
+    }
+
+    func teardown() {
+        isTornDown = true
+        pendingDelivery?.cancel()
+        pendingDelivery = nil
+        removeObservers()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+            trackingArea = nil
+        }
+        let shouldClear = deliveredHovering
+        let callback = onHoverChanged
+        let source = ObjectIdentifier(self)
+        desiredHovering = false
+        deliveredHovering = false
+        onHoverChanged = nil
+        if shouldClear {
+            DispatchQueue.main.async {
+                callback?(false, source)
+            }
+        }
+    }
+
+    private func installObservers(for window: NSWindow) {
+        removeObservers()
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.setHovering(false, async: true)
+            },
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.updateTrackingAreas()
+            },
+            center.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { [weak self] _ in
+                self?.updateTrackingAreas()
+            },
+        ]
+    }
+
+    private func removeObservers() {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observers.removeAll()
+    }
+
+    private func isPointerCurrentlyInside() -> Bool {
+        guard let window,
+              window.isVisible,
+              window.windowNumber > 0,
+              window.attachedSheet == nil else {
+            return false
+        }
+        let topWindowNumber = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        guard topWindowNumber == window.windowNumber else {
+            return false
+        }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return !visibleRect.isEmpty && visibleRect.contains(point)
+    }
+
+    private func setHovering(_ hovering: Bool, async: Bool) {
+        guard !isTornDown else { return }
+        desiredHovering = hovering
+        pendingDelivery?.cancel()
+        pendingDelivery = nil
+
+        guard desiredHovering != deliveredHovering else { return }
+
+        if async {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.isTornDown else { return }
+                self.pendingDelivery = nil
+                guard self.desiredHovering != self.deliveredHovering else { return }
+                self.deliveredHovering = self.desiredHovering
+                self.onHoverChanged?(self.deliveredHovering, ObjectIdentifier(self))
+            }
+            pendingDelivery = work
+            DispatchQueue.main.async(execute: work)
+        } else {
+            deliveredHovering = desiredHovering
+            onHoverChanged?(deliveredHovering, ObjectIdentifier(self))
+        }
+    }
+}
+
+private struct AppHoverTrackingView: NSViewRepresentable {
+    let onHoverChanged: (Bool, ObjectIdentifier) -> Void
+
+    func makeNSView(context: Context) -> AppHoverTrackingNSView {
+        let view = AppHoverTrackingNSView()
+        view.onHoverChanged = onHoverChanged
+        return view
+    }
+
+    func updateNSView(_ nsView: AppHoverTrackingNSView, context: Context) {
+        nsView.onHoverChanged = onHoverChanged
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: AppHoverTrackingNSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
+    static func dismantleNSView(_ nsView: AppHoverTrackingNSView, coordinator: ()) {
+        nsView.teardown()
     }
 }
